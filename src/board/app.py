@@ -173,7 +173,7 @@ def _spa_index() -> FileResponse:
             status_code=503,
             detail="frontend bundle missing; run `npm run build` to build src/board/static/dist",
         )
-    return FileResponse(index_path)
+    return FileResponse(index_path, headers={"Cache-Control": "no-store"})
 
 
 def _register_routes(app: FastAPI, store: Store) -> None:
