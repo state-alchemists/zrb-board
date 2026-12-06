@@ -335,17 +335,27 @@ class Store:
     # Live update pub/sub (for browser SSE sync)
     # ------------------------------------------------------------------
 
-    def subscribe(self, name: str) -> queue.Queue[dict[str, Any]]:
-        q: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=32)
+    def subscribe(self, name: str) -> queue.Queue[dict[str, Any] | None]:
+        q: queue.Queue[dict[str, Any] | None] = queue.Queue(maxsize=32)
         with self._lock:
             self._subscribers.setdefault(name, []).append(q)
         return q
 
-    def unsubscribe(self, name: str, q: queue.Queue[dict[str, Any]]) -> None:
+    def unsubscribe(self, name: str, q: queue.Queue[dict[str, Any] | None]) -> None:
         with self._lock:
             listeners = self._subscribers.get(name, [])
             if q in listeners:
                 listeners.remove(q)
+
+    def close_streams(self) -> None:
+        """Wake all active SSE subscribers so uvicorn shuts down immediately on SIGTERM."""
+        with self._lock:
+            all_queues = [q for qs in self._subscribers.values() for q in qs]
+        for q in all_queues:
+            try:
+                q.put_nowait(None)
+            except queue.Full:
+                pass
 
     def _publish(self, name: str, event: dict[str, Any]) -> None:
         listeners = list(self._subscribers.get(name, []))

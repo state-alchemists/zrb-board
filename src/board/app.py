@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from contextlib import asynccontextmanager
 import json
 import queue
 import sys
@@ -159,7 +160,15 @@ def create_app(root: Path | None = None) -> FastAPI:
     else:
         store = Store(root)
     store.ensure_layout()
-    app = FastAPI(title="zrb-board", version=installed_version())
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        try:
+            yield
+        finally:
+            store.close_streams()
+
+    app = FastAPI(title="zrb-board", version=installed_version(), lifespan=lifespan)
     _register_routes(app, store)
     if STATIC_DIR.is_dir():
         app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
@@ -368,7 +377,9 @@ def _register_routes(app: FastAPI, store: Store) -> None:
                 yield "event: ready\ndata: {}\n\n"
                 while True:
                     try:
-                        msg = await asyncio.to_thread(sub.get, True, 20.0)
+                        msg = await asyncio.to_thread(sub.get, True, 2.0)
+                        if msg is None:
+                            break
                         yield f"event: update\ndata: {json.dumps(msg)}\n\n"
                     except queue.Empty:
                         yield ": keepalive\n\n"
@@ -531,7 +542,12 @@ def main() -> None:
         print(f"zrb-board: unknown argument {args[0]!r}", file=sys.stderr)
         print("Run `zrb-board --help` for what it takes.", file=sys.stderr)
         raise SystemExit(2)
-    uvicorn.run(create_app(), host=config.host(), port=config.port())
+    uvicorn.run(
+        create_app(),
+        host=config.host(),
+        port=config.port(),
+        timeout_graceful_shutdown=2,
+    )
 
 
 if __name__ == "__main__":
