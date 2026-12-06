@@ -98,3 +98,21 @@ The React + Vite frontend under `frontend/` is compiled via `npm run build` (`vi
 `frontend/copy-assets.mjs`) into `src/board/static/dist/` and committed to the repository.
 That lets Python packaging (`python -m build`) and runtime (`zrb-board`) stay completely
 self-contained with zero Node.js or network dependencies.
+
+## 8. Python code layout
+
+The server is one package, split by responsibility:
+
+- `app.py` — HTTP routes, request models, and the CLI.
+- `store.py` — board files, externalized assets, snapshots, events, inbox, and live streams.
+- `scene/` — Excalidraw scene construction and semantic patches:
+  - `patch.py` — the public `apply_patch` entry point.
+  - `editor.py` — the mutable scene copy, placement, and dependent-element updates.
+  - `elements.py`, `geometry.py`, `text.py` — element factories and shared measurements.
+  - `operations/` — one focused module per patch operation (`add_frame`, `add_node`,
+    `add_note`, `add_markdown`, `connect`, `update`, `delete`, and `layout`).
+- `digest.py` — token-efficient `BoardMap` / `BoardZoom` text.
+- `nudge.py` — the inbox-to-agent trigger.
+- `daemon.py` — background start, stop, and health-check primitives.
+- `tools.py` — the zrb tool wrappers over the HTTP API.
+- `config.py` — environment-backed settings.
