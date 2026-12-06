@@ -183,7 +183,7 @@ export function slugifyBoardName(input) {
 }
 
 /**
- * Parse the current browser path into either the board list or a specific board name.
+ * The link Excalidraw stores on a zrb-board Markdown card embeddable.
  */
 export const MARKDOWN_EMBED_LINK = "https://zrb-board.local/markdown";
 
@@ -296,6 +296,9 @@ export function toggleMarkdownCheckbox(markdown, targetIndex) {
   return markdown;
 }
 
+/**
+ * Parse the current browser path into either the board list or a specific board name.
+ */
 export function parseRoute(pathname) {
   const match = String(pathname || "").match(/^\/[bd]\/([^/]+)\/?$/);
   if (match) {

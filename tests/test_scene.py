@@ -1,10 +1,21 @@
 import pytest
 
+from board import scene
 from board.scene import PatchError, apply_patch
 
 
 def _by_id(elements):
     return {e["id"]: e for e in elements if not e.get("isDeleted")}
+
+
+def test_scene_package_keeps_its_public_surface():
+    assert scene.PALETTE["blue"] == ("#1971c2", "#d0ebff")
+    assert scene.MARKDOWN_EMBED_LINK == "https://zrb-board.local/markdown"
+    assert scene.is_markdown_card(
+        {"type": "embeddable", "customData": {"kind": "markdown"}}
+    )
+    with pytest.raises(scene.PatchError):
+        scene.apply_patch([], [])
 
 
 def test_add_frame_nodes_connect_and_auto_expand_frame():
