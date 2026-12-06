@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  appStateSignature,
   elementsSignature,
   parseRoute,
   partitionFiles,
   reconcileElements,
+  sceneSignature,
   selectionContext,
   slugifyBoardName,
 } from '../frontend/src/helpers.js';
@@ -15,6 +17,16 @@ test('elementsSignature ignores viewport and tracks version changes', () => {
   const b = [{ id: 'n1', version: 2, versionNonce: 11, isDeleted: false }];
   assert.notEqual(elementsSignature(a), elementsSignature(b));
   assert.equal(elementsSignature([]), '');
+});
+
+test('sceneSignature tracks persisted appState settings while ignoring camera scroll/zoom', () => {
+  const els = [{ id: 'n1', version: 1, versionNonce: 1, isDeleted: false }];
+  const s1 = sceneSignature(els, { viewBackgroundColor: '#ffffff', scrollX: 0, zoom: { value: 1 } });
+  const s2 = sceneSignature(els, { viewBackgroundColor: '#ffffff', scrollX: 500, zoom: { value: 2 } });
+  const s3 = sceneSignature(els, { viewBackgroundColor: '#f8f9fa', scrollX: 0, gridModeEnabled: true });
+  assert.equal(s1, s2);
+  assert.notEqual(s1, s3);
+  assert.notEqual(appStateSignature({ gridSize: 20 }), appStateSignature({ gridSize: 40 }));
 });
 
 test('reconcileElements merges concurrent edits by version and versionNonce', () => {

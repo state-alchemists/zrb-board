@@ -115,10 +115,63 @@ def test_invalid_or_missing_assets_are_refused(store):
     with pytest.raises(InvalidAsset):
         store.save_asset(b"hello", "application/javascript")
     with pytest.raises(InvalidAsset):
+        store.save_asset(b"<svg><script>alert(1)</script></svg>", "image/svg+xml")
+    with pytest.raises(InvalidAsset):
         store.save_asset_data_url("not-a-data-url")
     with pytest.raises(AssetNotFound):
         store.read_asset("deadbeef12345678")
     assert store.asset_path("../etc/passwd") is None
+
+
+def test_asset_hash_separates_different_mime_types(store):
+    as_png = store.save_asset(TINY_PNG_BYTES, "image/png")
+    as_jpg = store.save_asset(TINY_PNG_BYTES, "image/jpeg")
+    assert as_png["assetId"] != as_jpg["assetId"]
+    assert store.read_asset(as_png["assetId"])[1] == "image/png"
+    assert store.read_asset(as_jpg["assetId"])[1] == "image/jpeg"
+
+
+def test_deleting_board_removes_its_snapshots_and_unreferenced_assets(store):
+    store.create("temp")
+    store.create("keeper")
+    shared_asset = store.save_asset(TINY_PNG_BYTES, "image/png")["assetId"]
+    only_temp_bytes = TINY_PNG_BYTES + b"extra"
+    only_temp_asset = store.save_asset(only_temp_bytes, "image/png")["assetId"]
+
+    img_el = lambda eid, fid: {
+        "id": eid, "type": "image", "fileId": fid, "x": 0, "y": 0,
+        "width": 10, "height": 10, "version": 1, "versionNonce": 1, "isDeleted": False,
+    }
+    store.save(
+        "temp",
+        [img_el("i1", "f1"), img_el("i2", "f2")],
+        files={
+            "f1": {"id": "f1", "assetId": shared_asset, "mimeType": "image/png"},
+            "f2": {"id": "f2", "assetId": only_temp_asset, "mimeType": "image/png"},
+        },
+    )
+    store.save(
+        "keeper",
+        [img_el("i1", "f1")],
+        files={"f1": {"id": "f1", "assetId": shared_asset, "mimeType": "image/png"}},
+    )
+    snap = store.save_snapshot("temp", TINY_PNG_BYTES, targets=["i1"])
+    assert store.snapshot_path(snap["id"]) is not None
+
+    store.remove("temp")
+    # Snapshots and exclusively-owned assets are gone; shared assets stay for `keeper`.
+    assert store.snapshot_path(snap["id"]) is None
+    assert store.asset_path(only_temp_asset) is None
+    assert store.asset_path(shared_asset) is not None
+
+    # Recreating a board with the same name never resurrects old snapshots.
+    store.create("temp")
+    assert store.list_snapshots("temp") == []
+
+
+def test_snapshot_upload_refuses_nonexistent_board(store):
+    with pytest.raises(BoardNotFound):
+        store.save_snapshot("does-not-exist", TINY_PNG_BYTES)
 
 
 def test_snapshots_and_event_deltas(store):

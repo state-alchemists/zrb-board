@@ -415,7 +415,10 @@ def _register_routes(app: FastAPI, store: Store) -> None:
         return FileResponse(
             path,
             media_type=mime,
-            headers={"Cache-Control": "public, max-age=31536000, immutable"},
+            headers={
+                "Cache-Control": "public, max-age=31536000, immutable",
+                "X-Content-Type-Options": "nosniff",
+            },
         )
 
     @app.post("/api/snapshots", status_code=201)
@@ -425,6 +428,8 @@ def _register_routes(app: FastAPI, store: Store) -> None:
             return store.save_snapshot(
                 body.board, raw, targets=body.targets, label=body.label
             )
+        except BoardNotFound:
+            raise _not_found(body.board) from None
         except (InvalidAsset, InvalidName) as err:
             raise HTTPException(status_code=422, detail=str(err)) from None
 
@@ -433,7 +438,11 @@ def _register_routes(app: FastAPI, store: Store) -> None:
         path = store.snapshot_path(snap_id)
         if path is None:
             raise HTTPException(status_code=404, detail=f"no snapshot {snap_id!r}")
-        return FileResponse(path, media_type="image/png")
+        return FileResponse(
+            path,
+            media_type="image/png",
+            headers={"X-Content-Type-Options": "nosniff"},
+        )
 
     @app.get("/api/inbox", response_class=PlainTextResponse)
     def read_inbox() -> str:

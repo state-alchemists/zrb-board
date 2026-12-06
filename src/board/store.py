@@ -35,7 +35,6 @@ MIME_TO_EXT = {
     "image/jpg": ".jpg",
     "image/webp": ".webp",
     "image/gif": ".gif",
-    "image/svg+xml": ".svg",
 }
 EXT_TO_MIME = {
     ".png": "image/png",
@@ -43,7 +42,6 @@ EXT_TO_MIME = {
     ".jpeg": "image/jpeg",
     ".webp": "image/webp",
     ".gif": "image/gif",
-    ".svg": "image/svg+xml",
 }
 
 DATA_URL_RE = re.compile(r"^data:(image/[a-zA-Z0-9.+-]+);base64,(.+)$", re.DOTALL)
@@ -494,7 +492,37 @@ class Store:
             self.read(name)
             self._board_path(name).unlink()
             self._event_path(name).unlink(missing_ok=True)
+            self._remove_board_snapshots(name)
+            self._gc_unreferenced_assets()
             return {"name": name, "removed": True}
+
+    def _remove_board_snapshots(self, board_name: str) -> None:
+        if not self.snapshots_dir.is_dir():
+            return
+        prefix = f"{board_name}_"
+        for meta_file in list(self.snapshots_dir.glob(f"{prefix}*.json")):
+            try:
+                data = json.loads(meta_file.read_text(encoding="utf-8"))
+            except (ValueError, OSError):
+                continue
+            if data.get("board") != board_name:
+                continue
+            png_file = meta_file.with_suffix(".png")
+            png_file.unlink(missing_ok=True)
+            meta_file.unlink(missing_ok=True)
+
+    def _gc_unreferenced_assets(self) -> None:
+        if not self.assets_dir.is_dir():
+            return
+        referenced: set[str] = set()
+        for board in self.list_boards():
+            for meta in board.files.values():
+                aid = meta.get("assetId")
+                if aid:
+                    referenced.add(str(aid))
+        for path in list(self.assets_dir.iterdir()):
+            if path.is_file() and path.stem not in referenced:
+                path.unlink(missing_ok=True)
 
     # ------------------------------------------------------------------
     # Externalized Image Assets
@@ -505,19 +533,20 @@ class Store:
         ext = MIME_TO_EXT.get(mime)
         if ext is None:
             raise InvalidAsset(f"unsupported image type {mime_type!r}")
+        canonical_mime = EXT_TO_MIME[ext]
         if not data:
             raise InvalidAsset("empty image payload")
         if len(data) > MAX_ASSET_BYTES:
             raise InvalidAsset(f"image exceeds {MAX_ASSET_BYTES // (1024 * 1024)} MB limit")
 
-        asset_id = hashlib.sha256(data).hexdigest()[:16]
+        asset_id = hashlib.sha256(canonical_mime.encode("utf-8") + b"\x00" + data).hexdigest()[:16]
         self.assets_dir.mkdir(parents=True, exist_ok=True)
         path = self.assets_dir / f"{asset_id}{ext}"
         if not path.is_file():
             self._atomic_write_bytes(path, data)
         return {
             "assetId": asset_id,
-            "mimeType": mime,
+            "mimeType": canonical_mime,
             "url": f"/api/assets/{asset_id}",
             "path": str(path),
             "size": len(data),
@@ -588,8 +617,8 @@ class Store:
             raise InvalidAsset("empty snapshot")
         if len(png_bytes) > MAX_ASSET_BYTES:
             raise InvalidAsset("snapshot exceeds size limit")
-        # Validate board name cleanly.
-        self._board_path(board_name)
+        # Ensure the board actually exists so snapshots are never orphaned.
+        self.read(board_name)
         self.snapshots_dir.mkdir(parents=True, exist_ok=True)
         stamp = _now_dt().strftime("%Y%m%d-%H%M%S")
         digest = hashlib.sha256(png_bytes).hexdigest()[:8]
@@ -624,6 +653,8 @@ class Store:
             try:
                 data = json.loads(meta_file.read_text(encoding="utf-8"))
             except (ValueError, OSError):
+                continue
+            if data.get("board") != board_name:
                 continue
             if Path(data.get("path", "")).is_file():
                 found.append(data)

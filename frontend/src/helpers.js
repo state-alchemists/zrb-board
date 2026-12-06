@@ -14,6 +14,26 @@ export function elementsSignature(elements) {
 }
 
 /**
+ * Persisted canvas-level settings (excludes volatile camera/selection state).
+ */
+export function appStateSignature(appState) {
+  const s = appState || {};
+  return JSON.stringify([
+    s.viewBackgroundColor ?? "#ffffff",
+    s.gridSize ?? null,
+    s.gridStep ?? null,
+    Boolean(s.gridModeEnabled),
+  ]);
+}
+
+/**
+ * Combined signature of persisted elements and persisted canvas settings.
+ */
+export function sceneSignature(elements, appState) {
+  return `${elementsSignature(elements)}::${appStateSignature(appState)}`;
+}
+
+/**
  * Reconcile local and remote Excalidraw element arrays per-element using
  * Excalidraw's (version, versionNonce) ordering.
  */

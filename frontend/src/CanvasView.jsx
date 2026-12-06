@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Excalidraw, exportToBlob } from "@excalidraw/excalidraw";
 import {
-  elementsSignature,
   partitionFiles,
   reconcileElements,
+  sceneSignature,
   selectionContext,
 } from "./helpers.js";
 
@@ -74,8 +74,8 @@ export default function CanvasView({ name, onBack, onOpen }) {
   const lastSigRef = useRef("");
   const uploadedCacheRef = useRef({});
   const saveTimerRef = useRef(null);
-  const savingRef = useRef(false);
-  const pendingSaveRef = useRef(null);
+  const inFlightSaveRef = useRef(null);
+  const pendingSaveRef = useRef(false);
   const toastTimerRef = useRef(null);
 
   const showToast = useCallback((msg) => {
@@ -113,7 +113,7 @@ export default function CanvasView({ name, onBack, onOpen }) {
         if (cancelled) return;
         uploadedCacheRef.current = cache;
         revRef.current = data.rev || "";
-        lastSigRef.current = elementsSignature(data.elements || []);
+        lastSigRef.current = sceneSignature(data.elements || [], data.appState || {});
         setRev(data.rev || "");
         setTitle(data.title || name);
         setAllBoards(listData.boards || []);
@@ -138,86 +138,107 @@ export default function CanvasView({ name, onBack, onOpen }) {
     };
   }, [name]);
 
-  // Flush scene + externalized pasted images to backend
-  const flushSave = useCallback(async () => {
-    const api = apiRef.current;
-    if (!api) return;
-    if (savingRef.current) {
-      pendingSaveRef.current = true;
-      return;
-    }
+  // Flush scene + externalized pasted images to backend.
+  // If a save is already in-flight, await it and flush any newer pending edits so
+  // callers (such as submitNudge) never act on stale persisted state.
+  const flushSave = useCallback(
+    async ({ strict = false } = {}) => {
+      const api = apiRef.current;
+      if (!api) return true;
 
-    const elements = api.getSceneElementsIncludingDeleted();
-    const appState = api.getAppState();
-    const files = api.getFiles();
-    const sig = elementsSignature(elements);
-    const { toUpload, manifest } = partitionFiles(files, uploadedCacheRef.current);
+      while (inFlightSaveRef.current) {
+        pendingSaveRef.current = true;
+        await inFlightSaveRef.current;
+      }
 
-    if (sig === lastSigRef.current && toUpload.length === 0) {
-      return;
-    }
+      const run = async () => {
+        while (true) {
+          pendingSaveRef.current = false;
+          const elements = api.getSceneElementsIncludingDeleted();
+          const appState = api.getAppState();
+          const files = api.getFiles();
+          const sig = sceneSignature(elements, appState);
+          const { toUpload, manifest } = partitionFiles(files, uploadedCacheRef.current);
 
-    savingRef.current = true;
-    setSaveState("saving");
-    try {
-      // Upload any newly pasted/dropped images first so scene PUT stays tiny.
-      for (const item of toUpload) {
-        const upRes = await fetch("/api/assets", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ dataURL: item.dataURL }),
-        });
-        if (!upRes.ok) {
-          const body = await upRes.json().catch(() => ({}));
-          throw new Error(body.detail || `Image upload failed (${upRes.status})`);
+          if (sig === lastSigRef.current && toUpload.length === 0) {
+            return true;
+          }
+
+          setSaveState("saving");
+          try {
+            for (const item of toUpload) {
+              const upRes = await fetch("/api/assets", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ dataURL: item.dataURL }),
+              });
+              if (!upRes.ok) {
+                const body = await upRes.json().catch(() => ({}));
+                throw new Error(body.detail || `Image upload failed (${upRes.status})`);
+              }
+              const savedAsset = await upRes.json();
+              uploadedCacheRef.current[item.fileId] = {
+                assetId: savedAsset.assetId,
+                mimeType: savedAsset.mimeType,
+              };
+              manifest[item.fileId] = {
+                id: item.fileId,
+                assetId: savedAsset.assetId,
+                mimeType: savedAsset.mimeType,
+                created: item.created,
+              };
+            }
+
+            const res = await fetch(`/api/boards/${encodeURIComponent(name)}`, {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                elements,
+                appState: {
+                  viewBackgroundColor: appState.viewBackgroundColor,
+                  gridSize: appState.gridSize,
+                  gridStep: appState.gridStep,
+                  gridModeEnabled: appState.gridModeEnabled,
+                },
+                files: manifest,
+                rev: revRef.current || null,
+                actor: userName,
+                merge: true,
+              }),
+            });
+            if (!res.ok) throw new Error(`Save failed (${res.status})`);
+            const saved = await res.json();
+            revRef.current = saved.rev;
+            setRev(saved.rev);
+            lastSigRef.current = sig;
+            setSaveState("saved");
+          } catch (err) {
+            setSaveState("error");
+            showToast(err.message);
+            if (strict) throw err;
+            return false;
+          }
+
+          const latestSig = sceneSignature(
+            api.getSceneElementsIncludingDeleted(),
+            api.getAppState(),
+          );
+          if (!pendingSaveRef.current && latestSig === lastSigRef.current) {
+            return true;
+          }
         }
-        const savedAsset = await upRes.json();
-        uploadedCacheRef.current[item.fileId] = {
-          assetId: savedAsset.assetId,
-          mimeType: savedAsset.mimeType,
-        };
-        manifest[item.fileId] = {
-          id: item.fileId,
-          assetId: savedAsset.assetId,
-          mimeType: savedAsset.mimeType,
-          created: item.created,
-        };
-      }
+      };
 
-      const res = await fetch(`/api/boards/${encodeURIComponent(name)}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          elements,
-          appState: {
-            viewBackgroundColor: appState.viewBackgroundColor,
-            gridSize: appState.gridSize,
-            gridStep: appState.gridStep,
-            gridModeEnabled: appState.gridModeEnabled,
-          },
-          files: manifest,
-          rev: revRef.current || null,
-          actor: userName,
-          merge: true,
-        }),
+      const promise = run().finally(() => {
+        if (inFlightSaveRef.current === promise) {
+          inFlightSaveRef.current = null;
+        }
       });
-      if (!res.ok) throw new Error(`Save failed (${res.status})`);
-      const saved = await res.json();
-      revRef.current = saved.rev;
-      setRev(saved.rev);
-      lastSigRef.current = elementsSignature(api.getSceneElementsIncludingDeleted());
-      setSaveState("saved");
-    } catch (err) {
-      setSaveState("error");
-      showToast(err.message);
-    } finally {
-      savingRef.current = false;
-      if (pendingSaveRef.current) {
-        pendingSaveRef.current = false;
-        flushSave();
-      }
-    }
-  }, [name, userName, showToast]);
+      inFlightSaveRef.current = promise;
+      return promise;
+    },
+    [name, userName, showToast],
+  );
 
   // Live SSE sync: pull updates whenever the agent (or another tab) patches the board.
   useEffect(() => {
@@ -252,7 +273,7 @@ export default function CanvasView({ name, onBack, onOpen }) {
         const merged = reconcileElements(local, remote.elements || []);
         revRef.current = remote.rev;
         setRev(remote.rev);
-        lastSigRef.current = elementsSignature(merged);
+        lastSigRef.current = sceneSignature(merged, api.getAppState());
         api.updateScene({ elements: merged });
 
         if (msg.actor && msg.actor !== userName) {
@@ -270,8 +291,8 @@ export default function CanvasView({ name, onBack, onOpen }) {
   }, [name, userName, initialData, showToast]);
 
   const handleChange = useCallback(
-    (elements, _appState, files) => {
-      const sig = elementsSignature(elements);
+    (elements, appState, files) => {
+      const sig = sceneSignature(elements, appState);
       const { toUpload } = partitionFiles(files, uploadedCacheRef.current);
       if (sig === lastSigRef.current && toUpload.length === 0) return;
 
@@ -315,12 +336,13 @@ export default function CanvasView({ name, onBack, onOpen }) {
     if (!api) return;
     setNudgeSending(true);
     try {
-      // Flush latest edits before notifying Tara so she reads up-to-date state.
+      // Flush latest edits (and wait for any in-flight save) before notifying the agent.
       if (saveTimerRef.current) {
         clearTimeout(saveTimerRef.current);
         saveTimerRef.current = null;
       }
-      await flushSave();
+      const savedOk = await flushSave({ strict: true });
+      if (!savedOk) return;
 
       let snapshotPath = "";
       if (attachSnap && nudgeScope.elementsToExport.length > 0) {

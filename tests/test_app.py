@@ -60,13 +60,27 @@ def test_board_crud_and_patch_flow(client, monkeypatch):
 def test_assets_snapshots_and_structured_inbox(client):
     client.post("/api/boards", json={"name": "ui", "title": "UI Review"})
 
-    # Upload pasted image asset.
+    # Upload pasted image asset; SVG uploads are refused and responses carry nosniff.
+    svg = client.post(
+        "/api/assets",
+        json={"dataURL": "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="},
+    )
+    assert svg.status_code == 422
+
     asset = client.post("/api/assets", json={"dataURL": TINY_PNG_DATA_URL})
     assert asset.status_code == 201
     asset_id = asset.json()["assetId"]
     fetched = client.get(f"/api/assets/{asset_id}")
     assert fetched.status_code == 200
+    assert fetched.headers.get("x-content-type-options") == "nosniff"
     assert fetched.content == TINY_PNG_BYTES
+
+    # Snapshot upload for a nonexistent board returns 404.
+    missing_snap = client.post(
+        "/api/snapshots",
+        json={"board": "ghost", "dataURL": TINY_PNG_DATA_URL},
+    )
+    assert missing_snap.status_code == 404
 
     # Save board referencing that asset via PUT.
     put = client.put(
