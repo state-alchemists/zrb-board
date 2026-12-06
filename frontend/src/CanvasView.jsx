@@ -1,5 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Excalidraw, exportToBlob } from "@excalidraw/excalidraw";
+import {
+  Excalidraw,
+  exportToBlob,
+  viewportCoordsToSceneCoords,
+} from "@excalidraw/excalidraw";
 import MarkdownCard from "./MarkdownCard.jsx";
 import {
   createMarkdownCardElement,
@@ -447,12 +451,21 @@ export default function CanvasView({ name, onBack, onOpen }) {
     const api = apiRef.current;
     if (!api) return;
     const appState = api.getAppState();
-    const zoom = appState.zoom?.value || 1;
     const width = 460;
     const height = 320;
-    const x = -appState.scrollX + (appState.width || 960) / (2 * zoom) - width / 2;
-    const y = -appState.scrollY + (appState.height || 640) / (2 * zoom) - height / 2;
-    const card = createMarkdownCardElement({ x, y, width, height });
+    const center = viewportCoordsToSceneCoords(
+      {
+        clientX: (appState.offsetLeft || 0) + (appState.width || 960) / 2,
+        clientY: (appState.offsetTop || 0) + (appState.height || 640) / 2,
+      },
+      appState,
+    );
+    const card = createMarkdownCardElement({
+      x: center.x - width / 2,
+      y: center.y - height / 2,
+      width,
+      height,
+    });
     const existing = api.getSceneElementsIncludingDeleted();
     api.updateScene({
       elements: [...existing, card],
