@@ -26,12 +26,36 @@ python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"   # once
 .venv/bin/zrb-board                                          # http://127.0.0.1:8765
 ```
 
-To rebuild the frontend after editing `frontend/`:
+## Building the frontend
+
+The prebuilt frontend lives under `src/board/static/dist/` and is included in the Python
+wheel, so end users and Python-only contributors never need Node.js.
+
+If you edit files under `frontend/` (React, Excalidraw integration, Markdown cards, or CSS),
+rebuild the static bundle with Node.js 20+:
 
 ```bash
-npm install
-npm run build
+npm ci               # install frontend dependencies from package-lock.json
+npm run build        # runs Vite + frontend/copy-assets.mjs -> src/board/static/dist/
 ```
+
+What `npm run build` does:
+
+1. `vite build` bundles `frontend/src/` (`@excalidraw/excalidraw`, `marked`, `dompurify`,
+   and lazy-loaded `mermaid`) into `src/board/static/dist/`.
+2. `node frontend/copy-assets.mjs` copies Excalidraw's runtime fonts into
+   `src/board/static/dist/fonts/` (skipping the optional 12 MB CJK subset so the wheel stays
+   compact) so the board works completely offline.
+
+Other useful frontend scripts:
+
+```bash
+npm run dev          # Vite dev server (proxies /api/* to http://127.0.0.1:8765)
+npm test             # runs node --test tests-js/*.test.js (zero-dependency ESM helpers)
+```
+
+Commit the updated `src/board/static/dist/` files whenever you change `frontend/` so CI and
+`python -m build` package the latest UI without requiring Node.js.
 
 Your boards live in `~/.zrb/board`, never in this checkout:
 
@@ -111,11 +135,12 @@ Seven auto-approved tools in `src/board/tools.py`:
 
 | Route | Purpose |
 |---|---|
+| `GET /api/config` | UI display defaults (`agentName`, `userName`) |
 | `GET /api/boards` | list boards with counts and frame names |
 | `POST /api/boards` | `{name, title}` — create a new board |
 | `GET /api/boards/{name}` | full Excalidraw scene with hydrated `/api/assets/` URLs |
-| `PUT /api/boards/{name}` | save scene (reconciles concurrent edits by element version by default) |
-| `DELETE /api/boards/{name}` | remove a board and its change log |
+| `PUT /api/boards/{name}` | save scene (reconciles concurrent edits by element version and GCs dropped assets) |
+| `DELETE /api/boards/{name}` | remove a board, its change log, snapshots, pending nudges, and unreferenced assets |
 | `POST /api/boards/{name}/patch` | apply semantic patch ops atomically |
 | `GET /api/boards/{name}/map.md` | token-efficient zoomed-out digest (`?since_rev=...`) |
 | `GET /api/boards/{name}/zoom.md` | zoomed-in digest (`?target=f1` or `n1,n2` or `x,y,w,h`) |

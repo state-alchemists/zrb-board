@@ -1,1 +1,1 @@
-"""A turn-based markdown board, annotated in the margin."""
+"""An Excalidraw-backed infinite whiteboard for a human and a coding agent."""

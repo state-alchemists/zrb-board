@@ -187,7 +187,7 @@ def reconcile_elements(
 
     Follows Excalidraw's own CRDT-like rule: higher `version` wins; on equal version,
     higher `versionNonce` wins; incoming order is preserved for known elements while
-    elements that only exist in `base` (e.g. just added by Tara) are retained.
+    elements that only exist in `base` (e.g. just added by the agent) are retained.
     """
     base_by_id = {str(el["id"]): el for el in base if "id" in el}
     result: list[dict[str, Any]] = []
@@ -696,7 +696,7 @@ class Store:
         return cleaned
 
     # ------------------------------------------------------------------
-    # Composited Visual Snapshots (for Tara's vision when needed)
+    # Composited Visual Snapshots (for agent vision when needed)
     # ------------------------------------------------------------------
 
     def save_snapshot(
