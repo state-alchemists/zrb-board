@@ -1,0 +1,508 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { Excalidraw, exportToBlob } from "@excalidraw/excalidraw";
+import {
+  elementsSignature,
+  partitionFiles,
+  reconcileElements,
+  selectionContext,
+} from "./helpers.js";
+
+function blobToDataURL(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => resolve(String(reader.result || ""));
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function hydrateFiles(serverFiles) {
+  const hydrated = {};
+  const cache = {};
+  await Promise.all(
+    Object.entries(serverFiles || {}).map(async ([fileId, meta]) => {
+      if (!meta || !meta.url) return;
+      try {
+        const res = await fetch(meta.url);
+        if (!res.ok) return;
+        const blob = await res.blob();
+        const dataURL = await blobToDataURL(blob);
+        hydrated[fileId] = {
+          id: fileId,
+          mimeType: meta.mimeType || blob.type || "image/png",
+          dataURL,
+          created: meta.created || Date.now(),
+        };
+        cache[fileId] = {
+          assetId: meta.assetId,
+          mimeType: meta.mimeType || blob.type || "image/png",
+        };
+      } catch {
+        // Ignore broken individual asset fetch so rest of canvas still loads.
+      }
+    }),
+  );
+  return { hydrated, cache };
+}
+
+export default function CanvasView({ name, onBack, onOpen }) {
+  const [initialData, setInitialData] = useState(null);
+  const [title, setTitle] = useState(name);
+  const [allBoards, setAllBoards] = useState([]);
+  const [rev, setRev] = useState("");
+  const [saveState, setSaveState] = useState("saved"); // saved | saving | error
+  const [loadError, setLoadError] = useState("");
+  const [toast, setToast] = useState("");
+
+  // Ask Tara popover state
+  const [nudgeOpen, setNudgeOpen] = useState(false);
+  const [nudgeMsg, setNudgeMsg] = useState("");
+  const [attachSnap, setAttachSnap] = useState(false);
+  const [nudgeSending, setNudgeSending] = useState(false);
+  const [nudgeScope, setNudgeScope] = useState({
+    scope: "board",
+    selectedCount: 0,
+    targetIds: [],
+    elementsToExport: [],
+    suggestSnapshot: false,
+  });
+
+  const apiRef = useRef(null);
+  const revRef = useRef("");
+  const lastSigRef = useRef("");
+  const uploadedCacheRef = useRef({});
+  const saveTimerRef = useRef(null);
+  const savingRef = useRef(false);
+  const pendingSaveRef = useRef(null);
+  const toastTimerRef = useRef(null);
+
+  const showToast = useCallback((msg) => {
+    setToast(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(""), 3200);
+  }, []);
+
+  // Load initial board + board switcher list
+  useEffect(() => {
+    let cancelled = false;
+    setInitialData(null);
+    setLoadError("");
+    uploadedCacheRef.current = {};
+
+    async function load() {
+      try {
+        const [boardRes, listRes] = await Promise.all([
+          fetch(`/api/boards/${encodeURIComponent(name)}`),
+          fetch("/api/boards"),
+        ]);
+        if (!boardRes.ok) {
+          throw new Error(
+            boardRes.status === 404
+              ? `Board "${name}" not found.`
+              : `HTTP ${boardRes.status}`,
+          );
+        }
+        const data = await boardRes.json();
+        const listData = listRes.ok ? await listRes.json() : { boards: [] };
+        const { hydrated, cache } = await hydrateFiles(data.files);
+
+        if (cancelled) return;
+        uploadedCacheRef.current = cache;
+        revRef.current = data.rev || "";
+        lastSigRef.current = elementsSignature(data.elements || []);
+        setRev(data.rev || "");
+        setTitle(data.title || name);
+        setAllBoards(listData.boards || []);
+        setInitialData({
+          elements: data.elements || [],
+          appState: {
+            ...(data.appState || {}),
+            collaborators: new Map(),
+          },
+          files: hydrated,
+        });
+      } catch (err) {
+        if (!cancelled) setLoadError(err.message);
+      }
+    }
+    load();
+    return () => {
+      cancelled = true;
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    };
+  }, [name]);
+
+  // Flush scene + externalized pasted images to backend
+  const flushSave = useCallback(async () => {
+    const api = apiRef.current;
+    if (!api) return;
+    if (savingRef.current) {
+      pendingSaveRef.current = true;
+      return;
+    }
+
+    const elements = api.getSceneElementsIncludingDeleted();
+    const appState = api.getAppState();
+    const files = api.getFiles();
+    const sig = elementsSignature(elements);
+    const { toUpload, manifest } = partitionFiles(files, uploadedCacheRef.current);
+
+    if (sig === lastSigRef.current && toUpload.length === 0) {
+      return;
+    }
+
+    savingRef.current = true;
+    setSaveState("saving");
+    try {
+      // Upload any newly pasted/dropped images first so scene PUT stays tiny.
+      for (const item of toUpload) {
+        const upRes = await fetch("/api/assets", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ dataURL: item.dataURL }),
+        });
+        if (!upRes.ok) {
+          const body = await upRes.json().catch(() => ({}));
+          throw new Error(body.detail || `Image upload failed (${upRes.status})`);
+        }
+        const savedAsset = await upRes.json();
+        uploadedCacheRef.current[item.fileId] = {
+          assetId: savedAsset.assetId,
+          mimeType: savedAsset.mimeType,
+        };
+        manifest[item.fileId] = {
+          id: item.fileId,
+          assetId: savedAsset.assetId,
+          mimeType: savedAsset.mimeType,
+          created: item.created,
+        };
+      }
+
+      const res = await fetch(`/api/boards/${encodeURIComponent(name)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          elements,
+          appState: {
+            viewBackgroundColor: appState.viewBackgroundColor,
+            gridSize: appState.gridSize,
+            gridStep: appState.gridStep,
+            gridModeEnabled: appState.gridModeEnabled,
+          },
+          files: manifest,
+          rev: revRef.current || null,
+          actor: "go",
+          merge: true,
+        }),
+      });
+      if (!res.ok) throw new Error(`Save failed (${res.status})`);
+      const saved = await res.json();
+      revRef.current = saved.rev;
+      setRev(saved.rev);
+      lastSigRef.current = elementsSignature(api.getSceneElementsIncludingDeleted());
+      setSaveState("saved");
+    } catch (err) {
+      setSaveState("error");
+      showToast(err.message);
+    } finally {
+      savingRef.current = false;
+      if (pendingSaveRef.current) {
+        pendingSaveRef.current = false;
+        flushSave();
+      }
+    }
+  }, [name, showToast]);
+
+  // Live SSE sync: pull updates whenever Tara (or another tab) patches the board.
+  useEffect(() => {
+    if (!initialData) return;
+    const es = new EventSource(`/api/boards/${encodeURIComponent(name)}/stream`);
+
+    es.addEventListener("update", async (event) => {
+      try {
+        const msg = JSON.parse(event.data || "{}");
+        if (!msg.rev || msg.rev === revRef.current) return;
+
+        const res = await fetch(`/api/boards/${encodeURIComponent(name)}`);
+        if (!res.ok) return;
+        const remote = await res.json();
+        const api = apiRef.current;
+        if (!api) return;
+
+        // Hydrate any new image assets added remotely.
+        const missingFiles = {};
+        for (const [fid, meta] of Object.entries(remote.files || {})) {
+          if (!uploadedCacheRef.current[fid]) {
+            missingFiles[fid] = meta;
+          }
+        }
+        if (Object.keys(missingFiles).length > 0) {
+          const { hydrated, cache } = await hydrateFiles(missingFiles);
+          uploadedCacheRef.current = { ...uploadedCacheRef.current, ...cache };
+          api.addFiles(Object.values(hydrated));
+        }
+
+        const local = api.getSceneElementsIncludingDeleted();
+        const merged = reconcileElements(local, remote.elements || []);
+        revRef.current = remote.rev;
+        setRev(remote.rev);
+        lastSigRef.current = elementsSignature(merged);
+        api.updateScene({ elements: merged });
+
+        if (msg.actor && msg.actor !== "go") {
+          const count = Array.isArray(msg.changes) ? msg.changes.length : 0;
+          showToast(
+            `${msg.actor} updated the board${count ? ` (${count} change${count === 1 ? "" : "s"})` : ""}`,
+          );
+        }
+      } catch {
+        // Keep SSE resilient to transient errors.
+      }
+    });
+
+    return () => es.close();
+  }, [name, initialData, showToast]);
+
+  const handleChange = useCallback(
+    (elements, _appState, files) => {
+      const sig = elementsSignature(elements);
+      const { toUpload } = partitionFiles(files, uploadedCacheRef.current);
+      if (sig === lastSigRef.current && toUpload.length === 0) return;
+
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = setTimeout(() => {
+        flushSave();
+      }, 650);
+    },
+    [flushSave],
+  );
+
+  const openNudgePopover = useCallback(() => {
+    const api = apiRef.current;
+    if (!api) return;
+    const ctx = selectionContext(
+      api.getSceneElements(),
+      api.getAppState().selectedElementIds,
+    );
+    setNudgeScope(ctx);
+    setAttachSnap(ctx.suggestSnapshot);
+    setNudgeOpen(true);
+  }, []);
+
+  // Cmd/Ctrl + Shift + Enter opens the Ask Tara popover directly from the canvas.
+  useEffect(() => {
+    function onKeyDown(e) {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key === "Enter") {
+        e.preventDefault();
+        openNudgePopover();
+      } else if (e.key === "Escape" && nudgeOpen) {
+        setNudgeOpen(false);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [openNudgePopover, nudgeOpen]);
+
+  async function submitNudge(e) {
+    e.preventDefault();
+    const api = apiRef.current;
+    if (!api) return;
+    setNudgeSending(true);
+    try {
+      // Flush latest edits before notifying Tara so she reads up-to-date state.
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      await flushSave();
+
+      let snapshotPath = "";
+      if (attachSnap && nudgeScope.elementsToExport.length > 0) {
+        const blob = await exportToBlob({
+          elements: nudgeScope.elementsToExport,
+          appState: {
+            exportBackground: true,
+            viewBackgroundColor: api.getAppState().viewBackgroundColor || "#ffffff",
+          },
+          files: api.getFiles(),
+          maxWidthOrHeight: 1280,
+          exportPadding: 20,
+        });
+        const dataURL = await blobToDataURL(blob);
+        const snapRes = await fetch("/api/snapshots", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            board: name,
+            dataURL,
+            targets: nudgeScope.targetIds,
+            label: nudgeMsg.trim().slice(0, 80),
+          }),
+        });
+        if (!snapRes.ok) throw new Error(`Snapshot upload failed (${snapRes.status})`);
+        const snap = await snapRes.json();
+        snapshotPath = snap.path || "";
+      }
+
+      const inboxRes = await fetch("/api/inbox", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          board: name,
+          targets: nudgeScope.targetIds,
+          snapshot: snapshotPath,
+          message: nudgeMsg.trim(),
+        }),
+      });
+      if (!inboxRes.ok) throw new Error(`Nudge failed (${inboxRes.status})`);
+
+      setNudgeMsg("");
+      setNudgeOpen(false);
+      showToast(
+        snapshotPath
+          ? "Nudged Tara with visual snapshot!"
+          : "Nudged Tara on this board!",
+      );
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      setNudgeSending(false);
+    }
+  }
+
+  if (loadError) {
+    return (
+      <div className="list-shell">
+        <div className="error-banner">{loadError}</div>
+        <button type="button" className="btn-secondary" onClick={onBack}>
+          ← Back to boards
+        </button>
+      </div>
+    );
+  }
+
+  if (!initialData) {
+    return <div className="loading-screen">Loading board "{name}"…</div>;
+  }
+
+  return (
+    <div className="canvas-root">
+      <Excalidraw
+        excalidrawAPI={(api) => {
+          apiRef.current = api;
+        }}
+        initialData={initialData}
+        onChange={handleChange}
+        renderTopRightUI={() => (
+          <div className="topbar-actions">
+            <button
+              type="button"
+              className="topbar-btn"
+              onClick={onBack}
+              title="All boards"
+            >
+              ← Boards
+            </button>
+            <select
+              className="board-select"
+              value={name}
+              aria-label="Switch board"
+              onChange={(e) => {
+                if (e.target.value && e.target.value !== name) {
+                  onOpen(e.target.value);
+                }
+              }}
+            >
+              {allBoards.map((b) => (
+                <option key={b.name} value={b.name}>
+                  {b.title}
+                </option>
+              ))}
+              {!allBoards.some((b) => b.name === name) && (
+                <option value={name}>{title}</option>
+              )}
+            </select>
+            <span
+              className={`save-pill save-pill--${saveState}`}
+              title={`Revision ${rev}`}
+            >
+              {saveState === "saving"
+                ? "saving…"
+                : saveState === "error"
+                  ? "save error"
+                  : rev
+                    ? `rev ${rev.slice(0, 7)}`
+                    : "saved"}
+            </span>
+            <button
+              type="button"
+              className="topbar-btn topbar-btn--primary"
+              onClick={openNudgePopover}
+              title="Nudge Tara about your selection or board (Cmd+Shift+Enter)"
+            >
+              ✦ Ask Tara
+            </button>
+          </div>
+        )}
+      />
+
+      {nudgeOpen && (
+        <div className="nudge-backdrop" onClick={() => setNudgeOpen(false)}>
+          <form
+            className="nudge-popover"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={submitNudge}
+          >
+            <div className="nudge-header">
+              <strong>Nudge Tara</strong>
+              <span className="nudge-scope">
+                {nudgeScope.scope === "selection"
+                  ? `${nudgeScope.selectedCount} selected element${nudgeScope.selectedCount === 1 ? "" : "s"}`
+                  : "Whole board"}
+              </span>
+            </div>
+            <textarea
+              className="nudge-textarea"
+              rows={3}
+              autoFocus
+              placeholder="Optional note or question (leave blank if your sticky/sketch speaks for itself)…"
+              value={nudgeMsg}
+              onChange={(e) => setNudgeMsg(e.target.value)}
+            />
+            <label className="nudge-checkbox">
+              <input
+                type="checkbox"
+                checked={attachSnap}
+                onChange={(e) => setAttachSnap(e.target.checked)}
+                disabled={nudgeScope.elementsToExport.length === 0}
+              />
+              <span>
+                Attach composited PNG snapshot
+                {nudgeScope.suggestSnapshot ? " (recommended: image/sketch detected)" : ""}
+              </span>
+            </label>
+            <div className="nudge-footer">
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setNudgeOpen(false)}
+                disabled={nudgeSending}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="btn-primary"
+                disabled={nudgeSending}
+              >
+                {nudgeSending ? "Sending…" : "Send nudge"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {toast && <div className="toast-pill">{toast}</div>}
+    </div>
+  );
+}

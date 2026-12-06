@@ -1,15 +1,18 @@
-"""The board's storage: markdown under docs/, annotations under .board/.
+"""Canvas board storage: Excalidraw scenes under boards/, pasted images under assets/,
+and inbox / event logs / visual snapshots under .board/.
 
-The markdown is the truth and carries its own revision — the hash of its
-bytes. Every write states the revision it read, so a stale write is refused
-instead of silently overwriting the other person's paragraph.
+Each board is stored as a standard `.excalidraw` JSON file, except pasted images are
+externalized by content hash into `assets/` so scene files stay small, diffable, and
+token-safe. Every write is atomic (temp file + rename) and serialized under an RLock.
 """
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
+import queue
 import re
 import tempfile
 import threading
@@ -17,14 +20,41 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Iterator
+from typing import Any, Iterator
 
 NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+ASSET_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
 REV_LENGTH = 12
-TITLE_PREFIX = "# "
-NOTE_KIND = "note"
-INK_KIND = "ink"
-INK_AUTHOR = "go"
+REPEAT_SECONDS = 2.0
+MAX_EVENTS = 250
+MAX_ASSET_BYTES = 20 * 1024 * 1024  # 20 MB guard per pasted image
+
+MIME_TO_EXT = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/jpg": ".jpg",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+    "image/svg+xml": ".svg",
+}
+EXT_TO_MIME = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".svg": "image/svg+xml",
+}
+
+DATA_URL_RE = re.compile(r"^data:(image/[a-zA-Z0-9.+-]+);base64,(.+)$", re.DOTALL)
+
+# Volatile UI fields in Excalidraw appState that should not churn revisions or disk writes.
+PERSISTED_APP_STATE_KEYS = (
+    "viewBackgroundColor",
+    "gridSize",
+    "gridStep",
+    "gridModeEnabled",
+)
 
 
 class BoardError(Exception):
@@ -32,31 +62,23 @@ class BoardError(Exception):
 
 
 class InvalidName(BoardError):
-    """A document name that could escape the docs directory."""
+    """A board or asset name that could escape its directory."""
 
 
-class DocNotFound(BoardError):
-    """No such document on this board."""
+class BoardNotFound(BoardError):
+    """No such board on disk."""
 
 
-class DocExists(BoardError):
-    """A document by that name is already here."""
+class BoardExists(BoardError):
+    """A board by that name already exists."""
 
 
-class EmptyWrite(BoardError):
-    """A write that would replace a document's whole text with nothing."""
-
-    def __init__(self, name: str) -> None:
-        super().__init__(f"an empty write would replace all of {name}")
-        self.name = name
+class AssetNotFound(BoardError):
+    """No such image asset or snapshot."""
 
 
-class HasOpenNotes(BoardError):
-    """A document still holds a note nobody has closed, so it cannot be removed."""
-
-    def __init__(self, count: int) -> None:
-        super().__init__(f"{count} open note{'' if count == 1 else 's'}")
-        self.count = count
+class InvalidAsset(BoardError):
+    """Uploaded image bytes or data URL could not be accepted."""
 
 
 class UnknownStamp(BoardError):
@@ -68,43 +90,37 @@ class UnknownStamp(BoardError):
 
 
 class RevConflict(BoardError):
-    """The caller wrote from a stale revision; here is what is on disk now."""
+    """The caller wrote from a stale revision; here is the current board."""
 
-    def __init__(self, rev: str, markdown: str) -> None:
-        super().__init__(f"stale revision, current is {rev}")
-        self.rev = rev
-        self.markdown = markdown
+    def __init__(self, board: Board) -> None:
+        super().__init__(f"stale revision, current is {board.rev}")
+        self.board = board
+        self.rev = board.rev
 
 
 @dataclass(frozen=True, slots=True)
-class Doc:
+class Board:
     name: str
-    markdown: str
+    title: str
+    elements: list[dict[str, Any]]
+    app_state: dict[str, Any]
+    files: dict[str, dict[str, Any]]
     rev: str
     updated: datetime
 
-    @property
-    def title(self) -> str:
-        for line in self.markdown.splitlines():
-            if line.startswith(TITLE_PREFIX):
-                return line[len(TITLE_PREFIX) :].strip()
-        return self.name
+    def active_elements(self) -> list[dict[str, Any]]:
+        return [el for el in self.elements if not el.get("isDeleted")]
 
 
-def content_rev(markdown: str) -> str:
-    return hashlib.sha1(markdown.encode("utf-8")).hexdigest()[:REV_LENGTH]
+def _now_dt() -> datetime:
+    return datetime.now().astimezone()
 
 
-def _now() -> str:
-    return datetime.now().astimezone().isoformat(timespec="seconds")
+def _now_iso() -> str:
+    return _now_dt().isoformat(timespec="seconds")
 
 
 def _stamp(text: str) -> datetime | None:
-    """A timestamp the board writes, or None if it is not one it can read.
-
-    A stamp with no offset is read as local time, so everything this returns is aware
-    and two of them compare without a TypeError.
-    """
     try:
         return datetime.fromisoformat(text).astimezone()
     except ValueError:
@@ -112,38 +128,15 @@ def _stamp(text: str) -> datetime | None:
 
 
 def _mark_stamp(line: str) -> datetime | None:
-    """The stamp one inbox line carries, of the shape `- <stamp> — <text>`."""
     return _stamp(line.strip().removeprefix("- ").partition(" — ")[0])
 
 
-# Two presses of one button inside this many seconds are one mark. A page can be slow enough
-# that somebody presses twice, and the queue cannot tell the two lines apart anyway: same
-# words, same second, one identity.
-REPEAT_SECONDS = 2.0
-
-
 def mark_id(line: str) -> str:
-    """A short identity for one inbox entry, derived from the line itself.
-
-    The stamp is good to the second, so two marks made inside one second carry the same one
-    — and retiring or consuming by stamp would then take both, losing a passage somebody
-    chose. What makes two marks different is their words, so the line's own text names it:
-    nothing extra is written into the inbox for a person to read around, and nothing has to
-    stay in step with the text, because it is the text.
-
-    Sixteen hex characters — sixty-four bits — rather than the eight the first version kept:
-    an id is short enough to read in a prompt either way, and the longer one makes an
-    accidental collision something that cannot happen to a queue this size.
-    """
+    """A short identity for one inbox entry, derived from the line itself."""
     return hashlib.sha256(line.strip().encode("utf-8")).hexdigest()[:16]
 
 
 def _repeats_newest(inbox: str, said: str, stamp: str) -> bool:
-    """Whether the newest mark in *inbox* already says *said*, and said it moments ago.
-
-    Only the newest: a passage marked again an hour later is a second intention, and the
-    same passage marked twice by one slow press is not. The window is what separates them.
-    """
     lines = [line for line in inbox.splitlines() if line.strip()]
     if not lines:
         return False
@@ -156,234 +149,511 @@ def _repeats_newest(inbox: str, said: str, stamp: str) -> bool:
     return (now - made).total_seconds() <= REPEAT_SECONDS
 
 
-def _next_id(annotations: list[dict]) -> str:
-    highest = 0
-    for annotation in annotations:
-        digits = annotation.get("id", "").lstrip("a")
-        if digits.isdigit():
-            highest = max(highest, int(digits))
-    return f"a{highest + 1}"
+def _canonical_element(el: dict[str, Any]) -> dict[str, Any]:
+    """Strip ephemeral runtime keys when hashing so rev reflects real content changes."""
+    skip = {"updated", "versionNonce"}
+    return {k: v for k, v in el.items() if k not in skip}
+
+
+def scene_rev(elements: list[dict[str, Any]], title: str = "") -> str:
+    """Deterministic 12-hex revision of the scene's active content and title."""
+    active = sorted(
+        (_canonical_element(el) for el in elements if not el.get("isDeleted")),
+        key=lambda e: str(e.get("id", "")),
+    )
+    blob = json.dumps({"title": title, "elements": active}, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha1(blob.encode("utf-8")).hexdigest()[:REV_LENGTH]
+
+
+def reconcile_elements(
+    base: list[dict[str, Any]], incoming: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Merge two Excalidraw element lists per-element by (version, versionNonce).
+
+    Follows Excalidraw's own CRDT-like rule: higher `version` wins; on equal version,
+    higher `versionNonce` wins; incoming order is preserved for known elements while
+    elements that only exist in `base` (e.g. just added by Tara) are retained.
+    """
+    base_by_id = {str(el["id"]): el for el in base if "id" in el}
+    result: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    for inc in incoming:
+        eid = str(inc.get("id", ""))
+        if not eid:
+            continue
+        seen.add(eid)
+        prev = base_by_id.get(eid)
+        if prev is None:
+            result.append(inc)
+            continue
+        inc_ver = int(inc.get("version", 0))
+        prev_ver = int(prev.get("version", 0))
+        if inc_ver > prev_ver:
+            result.append(inc)
+        elif prev_ver > inc_ver:
+            result.append(prev)
+        else:
+            inc_nonce = int(inc.get("versionNonce", 0))
+            prev_nonce = int(prev.get("versionNonce", 0))
+            result.append(inc if inc_nonce >= prev_nonce else prev)
+
+    for el in base:
+        eid = str(el.get("id", ""))
+        if eid and eid not in seen:
+            result.append(el)
+
+    return result
+
+
+def _text_of(el: dict[str, Any], by_id: dict[str, dict[str, Any]]) -> str:
+    """Human-readable label of an element (including bound text or frame name)."""
+    if el.get("type") == "frame":
+        return str(el.get("name") or "").strip()
+    if el.get("type") == "text":
+        return str(el.get("text") or "").strip()
+    for bound in el.get("boundElements") or []:
+        if bound.get("type") == "text":
+            child = by_id.get(str(bound.get("id", "")))
+            if child and not child.get("isDeleted"):
+                return str(child.get("text") or "").strip()
+    return ""
+
+
+def _short(text: str, limit: int = 40) -> str:
+    cleaned = " ".join(text.split())
+    if len(cleaned) <= limit:
+        return cleaned
+    return cleaned[: limit - 1] + "…"
+
+
+def diff_elements(
+    old_elements: list[dict[str, Any]], new_elements: list[dict[str, Any]]
+) -> list[str]:
+    """Produce concise semantic delta lines between two scene states."""
+    old_active = {str(e["id"]): e for e in old_elements if not e.get("isDeleted") and "id" in e}
+    new_active = {str(e["id"]): e for e in new_elements if not e.get("isDeleted") and "id" in e}
+
+    changes: list[str] = []
+    added_strokes = 0
+    removed_strokes = 0
+
+    for eid, el in new_active.items():
+        etype = str(el.get("type", "shape"))
+        # Skip bound text children here; they are summarized via their container.
+        if etype == "text" and el.get("containerId"):
+            continue
+        prev = old_active.get(eid)
+        if prev is None:
+            if etype == "freedraw":
+                added_strokes += 1
+                continue
+            label = _short(_text_of(el, new_active))
+            quoted = f' "{label}"' if label else ""
+            if etype == "image":
+                w, h = round(el.get("width", 0)), round(el.get("height", 0))
+                changes.append(f"+ pasted image [{eid}] {w}x{h}")
+            elif etype == "arrow":
+                src = (el.get("startBinding") or {}).get("elementId", "?")
+                dst = (el.get("endBinding") or {}).get("elementId", "?")
+                changes.append(f"+ arrow [{eid}] {src}->{dst}{quoted}")
+            else:
+                changes.append(f"+ {etype} [{eid}]{quoted}")
+            continue
+
+        if etype == "freedraw":
+            continue
+
+        old_label = _short(_text_of(prev, old_active))
+        new_label = _short(_text_of(el, new_active))
+        if new_label != old_label:
+            changes.append(f'~ edited [{eid}] "{new_label}"')
+
+        dx = abs(float(el.get("x", 0)) - float(prev.get("x", 0)))
+        dy = abs(float(el.get("y", 0)) - float(prev.get("y", 0)))
+        if dx > 4 or dy > 4:
+            changes.append(f"~ moved [{eid}] to ({round(el.get('x', 0))},{round(el.get('y', 0))})")
+
+        if el.get("frameId") != prev.get("frameId"):
+            target = el.get("frameId") or "unframed"
+            changes.append(f"~ moved [{eid}] into frame [{target}]")
+
+    for eid, prev in old_active.items():
+        if eid in new_active:
+            continue
+        etype = str(prev.get("type", "shape"))
+        if etype == "text" and prev.get("containerId"):
+            continue
+        if etype == "freedraw":
+            removed_strokes += 1
+            continue
+        label = _short(_text_of(prev, old_active))
+        quoted = f' "{label}"' if label else ""
+        changes.append(f"- removed {etype} [{eid}]{quoted}")
+
+    if added_strokes:
+        changes.append(f"+ drew {added_strokes} freehand stroke(s)")
+    if removed_strokes:
+        changes.append(f"- erased {removed_strokes} freehand stroke(s)")
+
+    return changes[:30]
 
 
 class Store:
-    """Documents and their annotations, on one filesystem root.
-
-    The folders under the root can be named directly, because they are not
-    always `root/docs` and `root/.board`: the board keeps them in its own
-    folder, which its configuration may place anywhere.
-    """
+    """Excalidraw boards, externalized image assets, snapshots, event logs, and inbox."""
 
     def __init__(
         self,
         root: Path,
-        docs_dir: Path | None = None,
+        boards_dir: Path | None = None,
+        assets_dir: Path | None = None,
         meta_dir: Path | None = None,
     ) -> None:
         self.root = root
-        self.docs_dir = docs_dir or root / "docs"
+        self.boards_dir = boards_dir or root / "boards"
+        self.assets_dir = assets_dir or root / "assets"
         self.meta_dir = meta_dir or root / ".board"
+        self.events_dir = self.meta_dir / "events"
+        self.snapshots_dir = self.meta_dir / "snapshots"
         self.inbox_path = self.meta_dir / "inbox.md"
-        # One writer at a time. The routes are plain `def`s, so the server runs them on
-        # a threadpool and two requests can interleave a read with a write. Re-entrant,
-        # because a caller holds a transaction and the store's own methods take it again.
-        # It is per process: a board run with several workers would need a file lock, and
-        # this one is run as a single process.
         self._lock = threading.RLock()
+        self._subscribers: dict[str, list[queue.Queue[dict[str, Any]]]] = {}
 
     @contextmanager
     def transaction(self) -> Iterator[None]:
-        """Hold the board still while you read it, decide, and write back.
-
-        A revision cannot promise this on its own: a note is placed by rendering the
-        document, and the render is not a write, so an edit can land between the read and
-        the annotation. Inside a transaction nothing else in this process writes, and the
-        expected revision catches what writes from outside it -- an editor saving the file.
-        """
         with self._lock:
             yield
 
     def ensure_layout(self) -> None:
-        self.docs_dir.mkdir(parents=True, exist_ok=True)
+        self.boards_dir.mkdir(parents=True, exist_ok=True)
+        self.assets_dir.mkdir(parents=True, exist_ok=True)
         self.meta_dir.mkdir(parents=True, exist_ok=True)
+        self.events_dir.mkdir(parents=True, exist_ok=True)
+        self.snapshots_dir.mkdir(parents=True, exist_ok=True)
 
-    def list_docs(self) -> list[Doc]:
-        return [self.read(path.stem) for path in sorted(self.docs_dir.glob("*.md"))]
+    # ------------------------------------------------------------------
+    # Live update pub/sub (for browser SSE sync)
+    # ------------------------------------------------------------------
 
-    def read(self, name: str) -> Doc:
-        path = self._doc_path(name)
-        if not path.is_file():
-            raise DocNotFound(name)
-        markdown = path.read_text(encoding="utf-8")
-        stamp = datetime.fromtimestamp(path.stat().st_mtime).astimezone()
-        return Doc(name, markdown, content_rev(markdown), stamp)
-
-    def write(self, name: str, markdown: str, rev: str) -> Doc:
-        """Replace a document's text, refusing the one write that loses all of it.
-
-        An empty write is what the page's own save button sent when it was pressed
-        outside edit mode: the editor is cleared when it closes, so the textarea it
-        read was empty, and the revision check could not catch it -- it named the
-        revision just read, so the write looked current. The agent's door has always
-        refused an empty document; this is the same refusal at the door the browser
-        uses. A document that is already empty may stay empty, because nothing is
-        lost by that.
-        """
+    def subscribe(self, name: str) -> queue.Queue[dict[str, Any]]:
+        q: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=32)
         with self._lock:
-            current = self.read(name)
-            if current.rev != rev:
-                raise RevConflict(current.rev, current.markdown)
-            if current.markdown.strip() and not markdown.strip():
-                raise EmptyWrite(name)
-            self._atomic_write(self._doc_path(name), markdown)
-            return self.read(name)
+            self._subscribers.setdefault(name, []).append(q)
+        return q
 
-    def create(self, name: str, markdown: str) -> Doc:
+    def unsubscribe(self, name: str, q: queue.Queue[dict[str, Any]]) -> None:
         with self._lock:
-            path = self._doc_path(name)
-            if path.exists():
-                raise DocExists(name)
-            self._atomic_write(path, markdown)
-            return self.read(name)
+            listeners = self._subscribers.get(name, [])
+            if q in listeners:
+                listeners.remove(q)
 
-    def remove(self, name: str) -> dict:
-        """Remove a document together with its annotations.
+    def _publish(self, name: str, event: dict[str, Any]) -> None:
+        listeners = list(self._subscribers.get(name, []))
+        for q in listeners:
+            try:
+                q.put_nowait(event)
+            except queue.Full:
+                pass
 
-        Refused while a note is still open: someone asked a question about this text
-        and has not been answered, and a removal that took the note with it would
-        answer the question by making it unaskable. Ink does not hold it back -- a
-        drawing is not a question.
+    # ------------------------------------------------------------------
+    # Board CRUD
+    # ------------------------------------------------------------------
 
-        The meta file goes with the document. `.board/architecture.annotations.json`
-        sitting there with no document beside it is exactly what deleting one half
-        leaves behind.
-        """
-        with self._lock:
-            self.read(name)
-            open_notes = sum(
-                1
-                for annotation in self.annotations(name)
-                if annotation.get("kind", NOTE_KIND) == NOTE_KIND
-                and not annotation.get("resolved")
-            )
-            if open_notes:
-                raise HasOpenNotes(open_notes)
-            self._doc_path(name).unlink()
-            self._annotation_path(name).unlink(missing_ok=True)
-            return {"name": name, "removed": True}
-
-    def annotations(self, name: str) -> list[dict]:
-        path = self._annotation_path(name)
-        if not path.is_file():
+    def list_boards(self) -> list[Board]:
+        if not self.boards_dir.is_dir():
             return []
-        return json.loads(path.read_text(encoding="utf-8")).get("annotations", [])
+        boards = [
+            self.read(path.stem)
+            for path in sorted(self.boards_dir.glob("*.excalidraw"))
+            if NAME_PATTERN.match(path.stem)
+        ]
+        boards.sort(key=lambda b: b.updated, reverse=True)
+        return boards
 
-    def add_annotation(
-        self, name: str, payload: dict, expected_rev: str | None = None
-    ) -> dict:
-        """Store a note. With *expected_rev*, refuse if the document has moved since.
+    def read(self, name: str) -> Board:
+        path = self._board_path(name)
+        if not path.is_file():
+            raise BoardNotFound(name)
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        elements = list(raw.get("elements") or [])
+        app_state = dict(raw.get("appState") or {})
+        files = dict(raw.get("files") or {})
+        title = str(raw.get("title") or name)
+        rev = scene_rev(elements, title)
+        stamp = datetime.fromtimestamp(path.stat().st_mtime).astimezone()
+        return Board(
+            name=name,
+            title=title,
+            elements=elements,
+            app_state=app_state,
+            files=files,
+            rev=rev,
+            updated=stamp,
+        )
 
-        The revision matters here because a note's block was found by reading the
-        document: if it changed between that read and this write, the block names a
-        passage the document no longer has, and the note would be born orphaned.
-        """
-        with self._lock:
-            doc = self.read(name)
-            if expected_rev is not None and doc.rev != expected_rev:
-                raise RevConflict(doc.rev, doc.markdown)
-            annotations = self.annotations(name)
-            annotation = {
-                "id": _next_id(annotations),
-                "kind": NOTE_KIND,
-                "block": payload["block"],
-                "quote": payload["quote"],
-                "start": payload["start"],
-                "end": payload["end"],
-                "note": payload["note"],
-                "author": payload["author"],
-                "strokes": payload.get("strokes", []),
-                "created": _now(),
-                "resolved": False,
-            }
-            self._write_annotations(name, [*annotations, annotation])
-            return annotation
-
-    def set_ink(
+    def create(
         self,
         name: str,
-        block: str,
-        quote: str,
-        strokes: list[dict],
-        author: str = INK_AUTHOR,
-    ) -> dict:
-        """Replace the ink *this author* drew on one block, leaving the other's alone."""
+        title: str = "",
+        elements: list[dict[str, Any]] | None = None,
+        app_state: dict[str, Any] | None = None,
+        files: dict[str, dict[str, Any]] | None = None,
+    ) -> Board:
+        with self._lock:
+            path = self._board_path(name)
+            if path.exists():
+                raise BoardExists(name)
+            clean_title = (title or "").strip() or name
+            clean_elements = list(elements or [])
+            clean_state = self._filter_app_state(app_state or {})
+            clean_files = self._externalize_files(files or {})
+            self._write_board_file(path, clean_title, clean_elements, clean_state, clean_files)
+            board = self.read(name)
+            self._append_event(
+                name,
+                {"ts": _now_iso(), "rev": board.rev, "prev_rev": "", "actor": "system", "changes": ["+ created board"]},
+            )
+            return board
+
+    def save(
+        self,
+        name: str,
+        elements: list[dict[str, Any]],
+        app_state: dict[str, Any] | None = None,
+        files: dict[str, dict[str, Any]] | None = None,
+        rev: str | None = None,
+        title: str | None = None,
+        actor: str = "go",
+        merge: bool = True,
+    ) -> tuple[Board, list[str]]:
+        with self._lock:
+            current = self.read(name)
+            if rev and rev != current.rev:
+                if not merge:
+                    raise RevConflict(current)
+                merged_elements = reconcile_elements(current.elements, elements)
+            else:
+                merged_elements = list(elements)
+
+            new_title = (title.strip() or current.title) if title is not None else current.title
+            merged_state = {**current.app_state, **self._filter_app_state(app_state or {})}
+            merged_files = {**current.files, **self._externalize_files(files or {})}
+            # Prune files no longer referenced by any active element.
+            referenced = {
+                str(el["fileId"])
+                for el in merged_elements
+                if not el.get("isDeleted") and el.get("fileId")
+            }
+            merged_files = {fid: meta for fid, meta in merged_files.items() if fid in referenced}
+
+            changes = diff_elements(current.elements, merged_elements)
+            new_rev = scene_rev(merged_elements, new_title)
+
+            if new_rev == current.rev and merged_state == current.app_state and merged_files == current.files:
+                return current, []
+
+            self._write_board_file(
+                self._board_path(name), new_title, merged_elements, merged_state, merged_files
+            )
+            board = self.read(name)
+            if changes:
+                self._append_event(
+                    name,
+                    {
+                        "ts": _now_iso(),
+                        "rev": board.rev,
+                        "prev_rev": current.rev,
+                        "actor": actor,
+                        "changes": changes,
+                    },
+                )
+            self._publish(
+                name,
+                {
+                    "type": "update",
+                    "name": name,
+                    "rev": board.rev,
+                    "actor": actor,
+                    "changes": changes,
+                },
+            )
+            return board, changes
+
+    def remove(self, name: str) -> dict[str, Any]:
         with self._lock:
             self.read(name)
-            annotations = self.annotations(name)
-            existing = next(
-                (
-                    annotation
-                    for annotation in annotations
-                    if annotation.get("kind") == INK_KIND
-                    and annotation.get("block") == block
-                    and annotation.get("author") == author
-                ),
-                None,
-            )
-            if existing is not None:
-                return self._rewrite_ink(name, annotations, existing, strokes)
-            if not strokes:
-                return {}
-            created = {
-                "id": _next_id(annotations),
-                "kind": INK_KIND,
-                "block": block,
-                "quote": quote,
-                "start": 0,
-                "end": 0,
-                "note": "",
-                "author": author,
-                "strokes": strokes,
-                "created": _now(),
-                "resolved": False,
-            }
-            self._write_annotations(name, [*annotations, created])
-            return created
+            self._board_path(name).unlink()
+            self._event_path(name).unlink(missing_ok=True)
+            return {"name": name, "removed": True}
 
-    def _rewrite_ink(
-        self, name: str, annotations: list[dict], existing: dict, strokes: list[dict]
-    ) -> dict:
-        if strokes:
-            existing["strokes"] = strokes
-            self._write_annotations(name, annotations)
-            return existing
-        remaining = [item for item in annotations if item["id"] != existing["id"]]
-        self._write_annotations(name, remaining)
-        return {"id": existing["id"], "removed": True}
+    # ------------------------------------------------------------------
+    # Externalized Image Assets
+    # ------------------------------------------------------------------
 
-    def set_resolved(self, name: str, annotation_id: str, resolved: bool) -> dict:
-        with self._lock:
-            annotations = self.annotations(name)
-            for annotation in annotations:
-                if annotation["id"] == annotation_id:
-                    annotation["resolved"] = resolved
-                    self._write_annotations(name, annotations)
-                    return annotation
-            raise DocNotFound(f"annotation {annotation_id}")
+    def save_asset(self, data: bytes, mime_type: str) -> dict[str, Any]:
+        mime = mime_type.split(";")[0].strip().lower()
+        ext = MIME_TO_EXT.get(mime)
+        if ext is None:
+            raise InvalidAsset(f"unsupported image type {mime_type!r}")
+        if not data:
+            raise InvalidAsset("empty image payload")
+        if len(data) > MAX_ASSET_BYTES:
+            raise InvalidAsset(f"image exceeds {MAX_ASSET_BYTES // (1024 * 1024)} MB limit")
 
-    def remove_annotation(self, name: str, annotation_id: str) -> dict:
-        """Drop an annotation for good.
+        asset_id = hashlib.sha256(data).hexdigest()[:16]
+        self.assets_dir.mkdir(parents=True, exist_ok=True)
+        path = self.assets_dir / f"{asset_id}{ext}"
+        if not path.is_file():
+            self._atomic_write_bytes(path, data)
+        return {
+            "assetId": asset_id,
+            "mimeType": mime,
+            "url": f"/api/assets/{asset_id}",
+            "path": str(path),
+            "size": len(data),
+        }
 
-        Resolving keeps the note on the shelf; removal is for a note whose
-        paragraph an edit took away, where there is nothing left to resolve
-        against and the card would sit in the lost-and-found for ever.
-        """
-        with self._lock:
-            annotations = self.annotations(name)
-            remaining = [item for item in annotations if item["id"] != annotation_id]
-            if len(remaining) == len(annotations):
-                raise DocNotFound(f"annotation {annotation_id}")
-            self._write_annotations(name, remaining)
-            return {"id": annotation_id, "removed": True}
+    def save_asset_data_url(self, data_url: str) -> dict[str, Any]:
+        match = DATA_URL_RE.match(data_url.strip())
+        if not match:
+            raise InvalidAsset("expected base64 image data URL")
+        mime, encoded = match.group(1), match.group(2)
+        try:
+            raw = base64.b64decode(encoded, validate=True)
+        except Exception as err:
+            raise InvalidAsset(f"invalid base64 image data: {err}") from err
+        return self.save_asset(raw, mime)
+
+    def asset_path(self, asset_id: str) -> Path | None:
+        if not ASSET_ID_PATTERN.match(asset_id):
+            return None
+        if not self.assets_dir.is_dir():
+            return None
+        for ext in EXT_TO_MIME:
+            candidate = self.assets_dir / f"{asset_id}{ext}"
+            if candidate.is_file():
+                return candidate
+        return None
+
+    def read_asset(self, asset_id: str) -> tuple[Path, str]:
+        path = self.asset_path(asset_id)
+        if path is None:
+            raise AssetNotFound(asset_id)
+        mime = EXT_TO_MIME.get(path.suffix.lower(), "application/octet-stream")
+        return path, mime
+
+    def _externalize_files(self, files: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+        """Replace inline base64 dataURLs with externalized asset references."""
+        cleaned: dict[str, dict[str, Any]] = {}
+        for file_id, meta in files.items():
+            if not isinstance(meta, dict):
+                continue
+            entry = dict(meta)
+            data_url = entry.pop("dataURL", None)
+            if isinstance(data_url, str) and data_url.startswith("data:image/"):
+                saved = self.save_asset_data_url(data_url)
+                entry["assetId"] = saved["assetId"]
+                entry["mimeType"] = saved["mimeType"]
+            if entry.get("assetId"):
+                cleaned[str(file_id)] = {
+                    "id": str(entry.get("id") or file_id),
+                    "assetId": str(entry["assetId"]),
+                    "mimeType": str(entry.get("mimeType") or "image/png"),
+                    "created": int(entry.get("created") or int(_now_dt().timestamp() * 1000)),
+                }
+        return cleaned
+
+    # ------------------------------------------------------------------
+    # Composited Visual Snapshots (for Tara's vision when needed)
+    # ------------------------------------------------------------------
+
+    def save_snapshot(
+        self,
+        board_name: str,
+        png_bytes: bytes,
+        targets: list[str] | None = None,
+        label: str = "",
+    ) -> dict[str, Any]:
+        if not png_bytes:
+            raise InvalidAsset("empty snapshot")
+        if len(png_bytes) > MAX_ASSET_BYTES:
+            raise InvalidAsset("snapshot exceeds size limit")
+        # Validate board name cleanly.
+        self._board_path(board_name)
+        self.snapshots_dir.mkdir(parents=True, exist_ok=True)
+        stamp = _now_dt().strftime("%Y%m%d-%H%M%S")
+        digest = hashlib.sha256(png_bytes).hexdigest()[:8]
+        snap_id = f"{board_name}_{stamp}_{digest}"
+        path = self.snapshots_dir / f"{snap_id}.png"
+        self._atomic_write_bytes(path, png_bytes)
+        meta = {
+            "id": snap_id,
+            "board": board_name,
+            "targets": list(targets or []),
+            "label": label.strip(),
+            "created": _now_iso(),
+            "path": str(path),
+            "url": f"/api/snapshots/{snap_id}",
+        }
+        meta_path = self.snapshots_dir / f"{snap_id}.json"
+        self._atomic_write(meta_path, json.dumps(meta, indent=2) + "\n")
+        return meta
+
+    def snapshot_path(self, snap_id: str) -> Path | None:
+        if not NAME_PATTERN.match(snap_id):
+            return None
+        path = self.snapshots_dir / f"{snap_id}.png"
+        return path if path.is_file() else None
+
+    def list_snapshots(self, board_name: str, limit: int = 10) -> list[dict[str, Any]]:
+        if not self.snapshots_dir.is_dir():
+            return []
+        found: list[dict[str, Any]] = []
+        prefix = f"{board_name}_"
+        for meta_file in sorted(self.snapshots_dir.glob(f"{prefix}*.json"), reverse=True):
+            try:
+                data = json.loads(meta_file.read_text(encoding="utf-8"))
+            except (ValueError, OSError):
+                continue
+            if Path(data.get("path", "")).is_file():
+                found.append(data)
+            if len(found) >= limit:
+                break
+        return found
+
+    # ------------------------------------------------------------------
+    # Event log (for token-efficient deltas)
+    # ------------------------------------------------------------------
+
+    def events(self, name: str, since_rev: str = "", limit: int = 20) -> list[dict[str, Any]]:
+        path = self._event_path(name)
+        if not path.is_file():
+            return []
+        entries: list[dict[str, Any]] = []
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            try:
+                entries.append(json.loads(line))
+            except ValueError:
+                continue
+        if since_rev:
+            for idx in range(len(entries) - 1, -1, -1):
+                if entries[idx].get("rev") == since_rev:
+                    return entries[idx + 1 :][-limit:]
+        return entries[-limit:]
+
+    def _append_event(self, name: str, entry: dict[str, Any]) -> None:
+        self.events_dir.mkdir(parents=True, exist_ok=True)
+        path = self._event_path(name)
+        existing = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+        existing.append(json.dumps(entry, ensure_ascii=False))
+        trimmed = existing[-MAX_EVENTS:]
+        self._atomic_write(path, "\n".join(trimmed) + "\n")
+
+    # ------------------------------------------------------------------
+    # Nudge Inbox (shared with nudge.py)
+    # ------------------------------------------------------------------
 
     def inbox(self) -> str:
         if not self.inbox_path.is_file():
@@ -391,22 +661,8 @@ class Store:
         return self.inbox_path.read_text(encoding="utf-8")
 
     def notify(self, text: str) -> None:
-        """Leave a marker. It cannot wake the agent; it waits for the next turn.
-
-        A mark is one line, because that is how the inbox is read: `_marks_waiting`
-        folds one line per mark and `retire_marks` removes one per mark. Text handed
-        in with a line break in it would therefore arrive as a mark and a half, and a
-        second half that looks like a mark could be retired out from under the first.
-        The line breaks go and nothing else does: the words are left as they were
-        written, spaces and tabs included.
-
-        The same mark twice in a couple of seconds is one mark. A second press on a slow
-        page is an accident, and two lines of identical words made in the same second cannot
-        be told apart downstream anyway — they carry one identity, so a queue holding both
-        would count two marks and answer one.
-        """
         said = " ".join(text.splitlines()).strip() or "read the board"
-        stamp = datetime.now().astimezone().isoformat(timespec="seconds")
+        stamp = _now_iso()
         entry = f"- {stamp} — {said}\n"
         with self._lock:
             existing = self.inbox()
@@ -415,25 +671,6 @@ class Store:
             self._atomic_write(self.inbox_path, existing + entry)
 
     def retire_marks(self, upto: str = "", identity: str = "") -> int:
-        """Retire one mark by its id, the marks up to *upto*, or every mark when both are empty.
-
-        `notify` only ever appends, so a folder nothing retires holds every mark ever
-        made, and a document's "×8" means eight marks made rather than eight waiting.
-        Retiring is a separate, explicit act and not something a read does: reading is
-        not acting, and a mark cleared before its work is done is a reminder thrown
-        away.
-
-        The two ways in are not the same act. A watermark takes every mark at or before a
-        stamp, which is what "I have dealt with these" means and what `BoardState` prints.
-        An *identity* takes the entries whose words it names — what the trigger needs, since
-        it answers one mark per turn and must not sweep away older ones nobody has read yet.
-        Usually that is one line, because `notify` refuses to write the same mark twice in a
-        row; two identical lines carry one identity and go together, so answering one cannot
-        leave the other behind for ever. Two marks can share a stamp; they cannot share a line.
-
-        A line whose stamp cannot be read is kept. A stamp that cannot be read at all
-        is refused, because the alternative is a typo retiring the whole queue.
-        """
         cutoff = None
         if upto:
             cutoff = _stamp(upto)
@@ -461,17 +698,41 @@ class Store:
                 self._atomic_write(self.inbox_path, "".join(kept))
             return retired
 
-    def _doc_path(self, name: str) -> Path:
-        if not NAME_PATTERN.match(name) or name.endswith(".md"):
+    # ------------------------------------------------------------------
+    # Internal file helpers
+    # ------------------------------------------------------------------
+
+    def _board_path(self, name: str) -> Path:
+        if not NAME_PATTERN.match(name) or name.endswith(".excalidraw"):
             raise InvalidName(name)
-        return self.docs_dir / f"{name}.md"
+        return self.boards_dir / f"{name}.excalidraw"
 
-    def _annotation_path(self, name: str) -> Path:
-        return self.meta_dir / f"{name}.annotations.json"
+    def _event_path(self, name: str) -> Path:
+        return self.events_dir / f"{name}.jsonl"
 
-    def _write_annotations(self, name: str, annotations: list[dict]) -> None:
-        payload = json.dumps({"annotations": annotations}, indent=2, ensure_ascii=False)
-        self._atomic_write(self._annotation_path(name), payload + "\n")
+    def _filter_app_state(self, state: dict[str, Any]) -> dict[str, Any]:
+        filtered = {k: state[k] for k in PERSISTED_APP_STATE_KEYS if k in state}
+        filtered.setdefault("viewBackgroundColor", "#ffffff")
+        return filtered
+
+    def _write_board_file(
+        self,
+        path: Path,
+        title: str,
+        elements: list[dict[str, Any]],
+        app_state: dict[str, Any],
+        files: dict[str, dict[str, Any]],
+    ) -> None:
+        payload = {
+            "type": "excalidraw",
+            "version": 2,
+            "source": "zrb-board",
+            "title": title,
+            "elements": elements,
+            "appState": app_state,
+            "files": files,
+        }
+        self._atomic_write(path, json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
 
     def _atomic_write(self, path: Path, content: str) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -479,5 +740,14 @@ class Store:
             "w", encoding="utf-8", dir=path.parent, delete=False
         ) as handle:
             handle.write(content)
+            temporary = Path(handle.name)
+        os.replace(temporary, path)
+
+    def _atomic_write_bytes(self, path: Path, data: bytes) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            "wb", dir=path.parent, delete=False
+        ) as handle:
+            handle.write(data)
             temporary = Path(handle.name)
         os.replace(temporary, path)

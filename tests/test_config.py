@@ -9,10 +9,13 @@ def test_the_board_lives_under_the_home_folder(monkeypatch):
 
 def test_the_folders_sit_under_the_home_folder(monkeypatch, tmp_path):
     monkeypatch.setenv("ZRB_BOARD_HOME", str(tmp_path))
-    monkeypatch.delenv("ZRB_BOARD_DOCS", raising=False)
+    monkeypatch.delenv("ZRB_BOARD_BOARDS", raising=False)
+    monkeypatch.delenv("ZRB_BOARD_ASSETS", raising=False)
     monkeypatch.delenv("ZRB_BOARD_META", raising=False)
-    assert config.docs_dir() == tmp_path / "docs"
+    assert config.boards_dir() == tmp_path / "boards"
+    assert config.assets_dir() == tmp_path / "assets"
     assert config.meta_dir() == tmp_path / ".board"
+    assert config.snapshots_dir() == tmp_path / ".board" / "snapshots"
 
 
 def test_a_tilde_in_the_home_folder_is_expanded(monkeypatch):
@@ -22,10 +25,12 @@ def test_a_tilde_in_the_home_folder_is_expanded(monkeypatch):
 
 def test_either_folder_can_be_moved_on_its_own(monkeypatch, tmp_path):
     monkeypatch.setenv("ZRB_BOARD_HOME", str(tmp_path / "home"))
-    monkeypatch.setenv("ZRB_BOARD_DOCS", str(tmp_path / "writing"))
-    monkeypatch.setenv("ZRB_BOARD_META", str(tmp_path / "notes"))
-    assert config.docs_dir() == tmp_path / "writing"
-    assert config.meta_dir() == tmp_path / "notes"
+    monkeypatch.setenv("ZRB_BOARD_BOARDS", str(tmp_path / "canvases"))
+    monkeypatch.setenv("ZRB_BOARD_ASSETS", str(tmp_path / "images"))
+    monkeypatch.setenv("ZRB_BOARD_META", str(tmp_path / "meta"))
+    assert config.boards_dir() == tmp_path / "canvases"
+    assert config.assets_dir() == tmp_path / "images"
+    assert config.meta_dir() == tmp_path / "meta"
 
 
 def test_the_prefix_comes_from_the_variable_zrb_itself_reads(monkeypatch):
@@ -43,8 +48,6 @@ def test_the_address_is_the_desk_and_the_port_is_known(monkeypatch):
 
 
 def test_the_url_is_where_you_connect_not_where_it_binds(monkeypatch):
-    # `0.0.0.0` and `::` are not places to connect; an IPv6 literal would read its own
-    # colon as the port separator if it were not bracketed.
     monkeypatch.setenv("ZRB_BOARD_PORT", "8765")
     for bound, reached in (
         ("127.0.0.1", "http://127.0.0.1:8765"),
@@ -61,8 +64,7 @@ def test_the_server_builds_its_store_from_the_configuration(monkeypatch, tmp_pat
     monkeypatch.setenv("ZRB_BOARD_HOME", str(tmp_path))
     from board.app import create_app
 
-    app = create_app()
-    store = app.state.store if hasattr(app.state, "store") else None
-    assert (tmp_path / "docs").is_dir()
+    create_app()
+    assert (tmp_path / "boards").is_dir()
+    assert (tmp_path / "assets").is_dir()
     assert (tmp_path / ".board").is_dir()
-    assert store is None or store.docs_dir == tmp_path / "docs"

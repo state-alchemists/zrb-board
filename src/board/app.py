@@ -1,28 +1,32 @@
-"""HTTP surface: read the board, write a document, leave an annotation."""
+"""HTTP surface for the Excalidraw-backed collaborative whiteboard."""
 
 from __future__ import annotations
 
+import asyncio
+import base64
+import json
+import queue
 import sys
 import time
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as package_version
 from pathlib import Path
+from typing import Any
 
 import uvicorn
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from board import anchors, config, daemon, digest, quoting, render
-from board.render import Block
+from board import config, daemon, digest, nudge, scene
+from board.scene import PatchError
 from board.store import (
-    Doc,
-    DocExists,
-    DocNotFound,
-    EmptyWrite,
-    HasOpenNotes,
-    INK_AUTHOR,
+    AssetNotFound,
+    Board,
+    BoardExists,
+    BoardNotFound,
+    InvalidAsset,
     InvalidName,
     RevConflict,
     Store,
@@ -30,44 +34,54 @@ from board.store import (
 )
 
 STATIC_DIR = Path(__file__).parent / "static"
+DIST_DIR = STATIC_DIR / "dist"
 
 
 def installed_version() -> str:
-    """The version in the metadata, so the OpenAPI document cannot drift from pyproject.
-
-    The metadata is the version that is *installed*, which is the one running: a
-    `pip install zrb-board` always matches its wheel. An editable checkout keeps the
-    version it was installed as until it is reinstalled, and one that was never installed
-    has none at all -- the app is still servable, so it says 0.0.0 rather than refusing to
-    start.
-    """
     try:
         return package_version("zrb-board")
     except PackageNotFoundError:
         return "0.0.0"
 
 
-class WriteBody(BaseModel):
-    markdown: str
-    rev: str
-
-
-class CreateBody(BaseModel):
+class CreateBoardBody(BaseModel):
     name: str
-    markdown: str
+    title: str = ""
 
 
-class AnnotationBody(BaseModel):
-    block: str
-    quote: str
-    note: str
-    author: str = "go"
-    start: int = 0
-    end: int = 0
+class SaveBoardBody(BaseModel):
+    elements: list[dict[str, Any]] = Field(default_factory=list)
+    appState: dict[str, Any] = Field(default_factory=dict)
+    files: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    rev: str | None = None
+    title: str | None = None
+    actor: str = "go"
+    merge: bool = True
+
+
+class PatchBoardBody(BaseModel):
+    ops: list[dict[str, Any]]
+    rev: str = ""
+    actor: str = "tara"
+
+
+class AssetUploadBody(BaseModel):
+    dataURL: str
+
+
+class SnapshotUploadBody(BaseModel):
+    board: str
+    dataURL: str
+    targets: list[str] = Field(default_factory=list)
+    label: str = ""
 
 
 class InboxBody(BaseModel):
     text: str = ""
+    board: str = ""
+    targets: list[str] = Field(default_factory=list)
+    snapshot: str = ""
+    message: str = ""
 
 
 class RetireBody(BaseModel):
@@ -75,288 +89,365 @@ class RetireBody(BaseModel):
     id: str = ""
 
 
-class NoteBody(BaseModel):
-    quote: str = ""
-    note: str = ""
-    author: str = "agent"
-    # A block id or a line number, sent only by a caller that read the quote somewhere
-    # specific. An older board ignores it, which lands the note where it always did.
-    near: str | int = ""
-
-
-class InkBody(BaseModel):
-    quote: str = ""
-    strokes: list[dict] = Field(default_factory=list)
-    author: str = INK_AUTHOR
-
-
-def default_root() -> Path:
-    """Where the board lives: `$ZRB_BOARD_HOME`, `~/.zrb/board` by default."""
-    return config.home()
-
-
-def _resolved(annotation: dict, blocks: list[Block]) -> dict:
-    """Say where the annotation lands now, or that it lost its anchor."""
-    match = anchors.resolve(annotation, blocks)
-    block_id, offset = match if match else (None, None)
-    return {
-        **annotation,
-        "resolved_block": block_id,
-        "resolved_offset": offset,
-        "orphaned": match is None,
-    }
-
-
-def _doc_summary(store: Store, doc: Doc) -> dict:
-    """The index view: no markup, no blocks — just enough to list the board."""
-    return {
-        "name": doc.name,
-        "title": doc.title,
-        "rev": doc.rev,
-        "updated": doc.updated.isoformat(timespec="seconds"),
-        "annotations": store.annotations(doc.name),
-    }
-
-
-def _doc_payload(store: Store, doc: Doc) -> dict:
-    rendered = render.render(doc.markdown)
-    annotations = [
-        _resolved(annotation, rendered.blocks)
-        for annotation in store.annotations(doc.name)
+def _board_summary(board: Board) -> dict[str, Any]:
+    active = board.active_elements()
+    frames = [
+        str(el.get("name") or el.get("id"))
+        for el in active
+        if el.get("type") == "frame"
     ]
+    images = sum(1 for el in active if el.get("type") == "image")
+    non_bound = sum(
+        1
+        for el in active
+        if not (el.get("type") == "text" and el.get("containerId"))
+    )
     return {
-        "name": doc.name,
-        "title": doc.title,
-        "rev": doc.rev,
-        "updated": doc.updated.isoformat(timespec="seconds"),
-        "markdown": doc.markdown,
-        "html": rendered.html,
-        "blocks": [{"id": block.id, "text": block.text} for block in rendered.blocks],
-        "annotations": annotations,
+        "name": board.name,
+        "title": board.title,
+        "rev": board.rev,
+        "updated": board.updated.isoformat(timespec="seconds"),
+        "elements": non_bound,
+        "frames": frames,
+        "images": images,
+    }
+
+
+def _board_payload(board: Board) -> dict[str, Any]:
+    hydrated_files: dict[str, dict[str, Any]] = {}
+    for file_id, meta in board.files.items():
+        entry = dict(meta)
+        asset_id = entry.get("assetId")
+        if asset_id:
+            entry["url"] = f"/api/assets/{asset_id}"
+        hydrated_files[file_id] = entry
+    return {
+        "type": "excalidraw",
+        "version": 2,
+        "name": board.name,
+        "title": board.title,
+        "rev": board.rev,
+        "updated": board.updated.isoformat(timespec="seconds"),
+        "elements": board.elements,
+        "appState": board.app_state,
+        "files": hydrated_files,
     }
 
 
 def _not_found(name: str) -> HTTPException:
-    return HTTPException(status_code=404, detail=f"no document named {name}")
+    return HTTPException(status_code=404, detail=f"no board named {name}")
+
+
+def _decode_png_data_url(data_url: str) -> bytes:
+    cleaned = data_url.strip()
+    if "," in cleaned and cleaned.startswith("data:"):
+        cleaned = cleaned.split(",", 1)[1]
+    try:
+        return base64.b64decode(cleaned, validate=True)
+    except Exception as err:
+        raise InvalidAsset(f"invalid base64 snapshot: {err}") from err
 
 
 def create_app(root: Path | None = None) -> FastAPI:
     if root is None:
         store = Store(
-            config.home(), docs_dir=config.docs_dir(), meta_dir=config.meta_dir()
+            config.home(),
+            boards_dir=config.boards_dir(),
+            assets_dir=config.assets_dir(),
+            meta_dir=config.meta_dir(),
         )
     else:
         store = Store(root)
     store.ensure_layout()
     app = FastAPI(title="zrb-board", version=installed_version())
     _register_routes(app, store)
-    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+    if STATIC_DIR.is_dir():
+        app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     return app
+
+
+def _spa_index() -> FileResponse:
+    index_path = DIST_DIR / "index.html"
+    if not index_path.is_file():
+        raise HTTPException(
+            status_code=503,
+            detail="frontend bundle missing; run `npm run build` to build src/board/static/dist",
+        )
+    return FileResponse(index_path)
 
 
 def _register_routes(app: FastAPI, store: Store) -> None:
     @app.get("/", include_in_schema=False)
     def index() -> FileResponse:
-        return FileResponse(STATIC_DIR / "index.html")
+        return _spa_index()
 
+    @app.get("/b/{name}", include_in_schema=False)
     @app.get("/d/{name}", include_in_schema=False)
-    def document_page(name: str) -> FileResponse:
-        return FileResponse(STATIC_DIR / "doc.html")
+    def board_page(name: str) -> FileResponse:
+        return _spa_index()
 
-    @app.get("/api/docs")
-    def list_documents() -> dict:
-        return {"docs": [_doc_summary(store, doc) for doc in store.list_docs()]}
+    @app.get("/api/boards")
+    def list_boards() -> dict[str, Any]:
+        return {"boards": [_board_summary(b) for b in store.list_boards()]}
 
-    @app.get("/api/docs/{name}")
-    def read_document(name: str) -> dict:
+    @app.post("/api/boards", status_code=201)
+    def create_board(body: CreateBoardBody) -> JSONResponse:
         try:
-            return _doc_payload(store, store.read(name))
-        except DocNotFound:
-            raise _not_found(name) from None
-
-    @app.put("/api/docs/{name}")
-    def write_document(name: str, body: WriteBody) -> JSONResponse:
-        try:
-            doc = store.write(name, body.markdown, body.rev)
-        except DocNotFound:
-            raise _not_found(name) from None
-        except EmptyWrite as refusal:
+            board = store.create(body.name, title=body.title)
+        except InvalidName:
             raise HTTPException(
                 status_code=422,
-                detail=f"nothing written: {refusal}. Send the whole text, or remove the "
-                "document with a DELETE if emptying it is what you meant.",
+                detail=f"{body.name!r} is not a valid board name: use letters, digits, "
+                "dots, dashes, and underscores starting with a letter or digit",
             ) from None
+        except BoardExists:
+            raise HTTPException(
+                status_code=409,
+                detail=f"a board named {body.name!r} already exists",
+            ) from None
+        return JSONResponse(status_code=201, content=_board_summary(board))
+
+    @app.get("/api/boards/{name}")
+    def read_board(name: str) -> dict[str, Any]:
+        try:
+            return _board_payload(store.read(name))
+        except (BoardNotFound, InvalidName):
+            raise _not_found(name) from None
+
+    @app.put("/api/boards/{name}")
+    def save_board(name: str, body: SaveBoardBody) -> JSONResponse:
+        try:
+            board, changes = store.save(
+                name,
+                elements=body.elements,
+                app_state=body.appState,
+                files=body.files,
+                rev=body.rev,
+                title=body.title,
+                actor=body.actor,
+                merge=body.merge,
+            )
+        except (BoardNotFound, InvalidName):
+            raise _not_found(name) from None
+        except InvalidAsset as err:
+            raise HTTPException(status_code=422, detail=str(err)) from None
         except RevConflict as conflict:
             return JSONResponse(
                 status_code=409,
                 content={
                     "detail": "stale revision — re-read before writing",
                     "rev": conflict.rev,
-                    "markdown": conflict.markdown,
+                    "board": _board_payload(conflict.board),
                 },
             )
-        return JSONResponse(content={"rev": doc.rev, "updated": doc.updated.isoformat()})
-
-    @app.post("/api/docs", status_code=201)
-    def create_document(body: CreateBody) -> JSONResponse:
-        """Add a document. A name already in use is a 409, never an overwrite.
-
-        `PUT` answers 404 for a name that is not here, so before this route the only
-        way to add a document was to write the file into `docs/` by hand -- which
-        skipped the name check, the exists check and the atomic write that
-        `store.create` is made of, for a caller the board is supposed to serve.
-        """
-        try:
-            doc = store.create(body.name, body.markdown)
-        except InvalidName:
-            raise HTTPException(
-                status_code=422,
-                detail=f"{body.name!r} is not a document name: letters, digits, dots, "
-                "dashes and underscores, starting with a letter or a digit, and never "
-                "a path out of docs/",
-            ) from None
-        except DocExists:
-            raise HTTPException(
-                status_code=409,
-                detail=f"a document named {body.name} is already here: read it, then "
-                "write with its revision rather than starting again over it",
-            ) from None
         return JSONResponse(
-            status_code=201,
-            content={"rev": doc.rev, "updated": doc.updated.isoformat(timespec="seconds")},
+            content={
+                "rev": board.rev,
+                "updated": board.updated.isoformat(timespec="seconds"),
+                "changes": changes,
+                "elements": board.elements,
+                "files": _board_payload(board)["files"],
+            }
         )
 
-    @app.delete("/api/docs/{name}")
-    def delete_document(name: str) -> dict:
-        """Remove a document and its annotations together. 409 while a note is open."""
+    @app.delete("/api/boards/{name}")
+    def delete_board(name: str) -> dict[str, Any]:
         try:
             return store.remove(name)
-        except (DocNotFound, InvalidName):
-            raise _not_found(name) from None
-        except HasOpenNotes as refusal:
-            raise HTTPException(
-                status_code=409,
-                detail=f"{name} still holds {refusal}: resolve or remove them first, or "
-                "the removal would take the questions with it",
-            ) from None
-
-    @app.post("/api/docs/{name}/annotations", status_code=201)
-    def add_annotation(name: str, body: AnnotationBody) -> dict:
-        try:
-            return store.add_annotation(name, body.model_dump())
-        except DocNotFound:
+        except (BoardNotFound, InvalidName):
             raise _not_found(name) from None
 
-    @app.post("/api/docs/{name}/annotations/{annotation_id}/resolve")
-    def resolve_annotation(name: str, annotation_id: str) -> dict:
-        try:
-            return store.set_resolved(name, annotation_id, resolved=True)
-        except DocNotFound:
-            raise _not_found(annotation_id) from None
-
-    @app.delete("/api/docs/{name}/annotations/{annotation_id}")
-    def remove_annotation(name: str, annotation_id: str) -> dict:
-        try:
-            return store.remove_annotation(name, annotation_id)
-        except DocNotFound:
-            raise _not_found(annotation_id) from None
-
-    @app.put("/api/docs/{name}/ink/{block}")
-    def draw_on_block(name: str, block: str, body: InkBody) -> dict:
-        try:
-            return store.set_ink(name, block, body.quote, body.strokes, body.author)
-        except DocNotFound:
-            raise _not_found(name) from None
-
-    @app.get("/api/docs/{name}/state.md", response_class=PlainTextResponse)
-    def read_state(name: str) -> str:
-        try:
-            doc = store.read(name)
-        except DocNotFound:
-            raise _not_found(name) from None
-        return digest.build_digest(doc, store.annotations(name))
-
-    @app.post("/api/docs/{name}/notes", status_code=201)
-    def add_note(name: str, body: NoteBody) -> dict:
-        """A note from a quote: located and stored with nothing allowed in between.
-
-        The quote may arrive with its markdown -- it is read from the source by an agent,
-        or seen on the page -- and it is located against the document as this request reads
-        it. The whole thing is one transaction: the render that finds the block is not a
-        write, so without the store held still, an edit could land between finding the
-        passage and storing the note, and the note would name a block the page no longer
-        has.
-
-        `near` chooses between the occurrences when the same words stand more than once;
-        what it decided travels back beside the stored note rather than inside it, because
-        the annotation is what the page resolves and this is an answer about one call.
-        """
+    @app.post("/api/boards/{name}/patch")
+    def patch_board(name: str, body: PatchBoardBody) -> JSONResponse:
         with store.transaction():
             try:
-                doc = store.read(name)
-            except DocNotFound:
+                current = store.read(name)
+            except (BoardNotFound, InvalidName):
                 raise _not_found(name) from None
-            found = quoting.placing(doc.markdown, body.quote, body.near)
-            if isinstance(found, str):
-                # 422: the quote was read fine, it is the passage that cannot be anchored.
-                raise HTTPException(status_code=422, detail=found)
-            try:
-                stored = store.add_annotation(
-                    name,
-                    {
-                        "block": found.block,
-                        "quote": found.words,
-                        "note": body.note,
-                        "author": body.author,
-                        "start": 0,
-                        "end": 0,
-                    },
-                    expected_rev=doc.rev,
-                )
-            except RevConflict as conflict:
-                # Written from outside this process -- an editor saving the file. The
-                # quote is worth another read, so the caller may simply ask again.
-                raise HTTPException(
+            if body.rev and body.rev != current.rev:
+                return JSONResponse(
                     status_code=409,
-                    detail="the document changed while the note was being placed; "
-                    "read it again and retry",
-                ) from conflict
-            return {**stored, "also_at": list(found.also_at), "hint": found.hint}
+                    content={
+                        "detail": "stale revision — re-read with BoardMap before patching",
+                        "rev": current.rev,
+                    },
+                )
+            try:
+                new_elements, applied = scene.apply_patch(current.elements, body.ops)
+            except PatchError as err:
+                raise HTTPException(status_code=422, detail=str(err)) from None
+            updated_board, changes = store.save(
+                name,
+                elements=new_elements,
+                app_state=current.app_state,
+                files=current.files,
+                rev=current.rev,
+                actor=body.actor,
+                merge=False,
+            )
+        return JSONResponse(
+            content={
+                "rev": updated_board.rev,
+                "updated": updated_board.updated.isoformat(timespec="seconds"),
+                "applied": applied,
+                "changes": changes,
+            }
+        )
+
+    @app.get("/api/boards/{name}/map.md", response_class=PlainTextResponse)
+    def read_map(name: str, since_rev: str = Query(default="")) -> str:
+        try:
+            board = store.read(name)
+        except (BoardNotFound, InvalidName):
+            raise _not_found(name) from None
+        events = store.events(name, since_rev=since_rev)
+        snapshots = store.list_snapshots(name, limit=3)
+        return digest.build_map(board, events=events, snapshots=snapshots)
+
+    @app.get("/api/boards/{name}/zoom.md", response_class=PlainTextResponse)
+    def read_zoom(name: str, target: str = Query(...)) -> str:
+        try:
+            board = store.read(name)
+        except (BoardNotFound, InvalidName):
+            raise _not_found(name) from None
+        snapshots = store.list_snapshots(name, limit=5)
+        return digest.build_zoom(
+            board, target, asset_path_of=store.asset_path, snapshots=snapshots
+        )
+
+    @app.get("/api/boards/{name}/visuals")
+    def list_visuals(name: str, target: str = Query(default="")) -> dict[str, Any]:
+        try:
+            board = store.read(name)
+        except (BoardNotFound, InvalidName):
+            raise _not_found(name) from None
+        target_set = {t.strip() for t in target.split(",") if t.strip()}
+        snaps = store.list_snapshots(name, limit=10)
+        if target_set:
+            snaps = [
+                s
+                for s in snaps
+                if not s.get("targets") or any(t in target_set for t in s["targets"])
+            ]
+        images: list[dict[str, Any]] = []
+        for el in board.active_elements():
+            if el.get("type") != "image":
+                continue
+            eid = str(el["id"])
+            if target_set and eid not in target_set and str(el.get("frameId") or "") not in target_set:
+                continue
+            fid = str(el.get("fileId") or "")
+            asset_id = str((board.files.get(fid) or {}).get("assetId") or "")
+            apath = store.asset_path(asset_id) if asset_id else None
+            if apath:
+                images.append(
+                    {
+                        "element_id": eid,
+                        "asset_id": asset_id,
+                        "x": round(float(el.get("x", 0))),
+                        "y": round(float(el.get("y", 0))),
+                        "width": round(float(el.get("width", 0))),
+                        "height": round(float(el.get("height", 0))),
+                        "path": str(apath),
+                        "url": f"/api/assets/{asset_id}",
+                    }
+                )
+        return {"board": name, "rev": board.rev, "snapshots": snaps, "images": images}
+
+    @app.get("/api/boards/{name}/stream")
+    async def stream_board(name: str) -> StreamingResponse:
+        try:
+            store.read(name)
+        except (BoardNotFound, InvalidName):
+            raise _not_found(name) from None
+
+        sub = store.subscribe(name)
+
+        async def event_gen():
+            try:
+                yield "event: ready\ndata: {}\n\n"
+                while True:
+                    try:
+                        msg = await asyncio.to_thread(sub.get, True, 20.0)
+                        yield f"event: update\ndata: {json.dumps(msg)}\n\n"
+                    except queue.Empty:
+                        yield ": keepalive\n\n"
+            finally:
+                store.unsubscribe(name, sub)
+
+        return StreamingResponse(
+            event_gen(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @app.post("/api/assets", status_code=201)
+    def upload_asset(body: AssetUploadBody) -> dict[str, Any]:
+        try:
+            return store.save_asset_data_url(body.dataURL)
+        except InvalidAsset as err:
+            raise HTTPException(status_code=422, detail=str(err)) from None
+
+    @app.get("/api/assets/{asset_id}")
+    def get_asset(asset_id: str) -> FileResponse:
+        try:
+            path, mime = store.read_asset(asset_id)
+        except AssetNotFound:
+            raise HTTPException(status_code=404, detail=f"no asset {asset_id!r}") from None
+        return FileResponse(
+            path,
+            media_type=mime,
+            headers={"Cache-Control": "public, max-age=31536000, immutable"},
+        )
+
+    @app.post("/api/snapshots", status_code=201)
+    def upload_snapshot(body: SnapshotUploadBody) -> dict[str, Any]:
+        try:
+            raw = _decode_png_data_url(body.dataURL)
+            return store.save_snapshot(
+                body.board, raw, targets=body.targets, label=body.label
+            )
+        except (InvalidAsset, InvalidName) as err:
+            raise HTTPException(status_code=422, detail=str(err)) from None
+
+    @app.get("/api/snapshots/{snap_id}")
+    def get_snapshot(snap_id: str) -> FileResponse:
+        path = store.snapshot_path(snap_id)
+        if path is None:
+            raise HTTPException(status_code=404, detail=f"no snapshot {snap_id!r}")
+        return FileResponse(path, media_type="image/png")
 
     @app.get("/api/inbox", response_class=PlainTextResponse)
     def read_inbox() -> str:
         return store.inbox()
 
     @app.post("/api/inbox", status_code=201)
-    def leave_marker(body: InboxBody) -> dict:
-        store.notify(body.text)
-        return {"ok": True}
+    def leave_marker(body: InboxBody) -> dict[str, Any]:
+        if body.board:
+            text = nudge.format_canvas_mark(
+                body.board,
+                targets=body.targets,
+                snapshot_path=body.snapshot,
+                message=body.message or body.text,
+            )
+        else:
+            text = body.text
+        store.notify(text)
+        return {"ok": True, "text": text}
 
     @app.post("/api/inbox/retire")
-    def retire_markers(body: RetireBody = RetireBody()) -> dict:
-        """Retire the marks that have been dealt with: one by id, up to a stamp, or all.
-
-        A mark is a queue entry nothing dequeued, so "×8" on a document meant eight
-        marks ever made. Retiring is its own request because reading the inbox is not
-        answering it: a mark cleared before its work is done is a reminder thrown away.
-
-        An `id` names one entry and is what the trigger sends, because a turn answers one
-        mark and must not retire marks nobody has read. `upto` is the watermark a person
-        means by "these are dealt with".
-        """
+    def retire_markers(body: RetireBody = RetireBody()) -> dict[str, int]:
         try:
             return {"retired": store.retire_marks(body.upto, body.id)}
         except UnknownStamp as refusal:
             raise HTTPException(
                 status_code=422,
-                detail=f"{refusal} is not a timestamp the board writes: BoardState "
-                "prints the one each mark carries, and a stamp it cannot read would "
-                "otherwise retire the whole queue",
+                detail=f"{refusal} is not a timestamp the board writes",
             ) from None
 
 
 USAGE = """\
-zrb-board — the board's server, and the agent's side of it
+zrb-board — an Excalidraw-backed collaborative whiteboard for a human and a coding agent
 
     zrb-board              serve on board.config's host and port
     zrb-board -d           serve in the background, with a pid file and a log
@@ -368,27 +459,15 @@ zrb-board — the board's server, and the agent's side of it
 
 
 def _board_url() -> str:
-    return f"{config.url()}/api/docs"
+    return f"{config.url()}/api/boards"
 
 
 def background() -> None:
-    """Start a detached copy of this program and return; the copy is what serves.
-
-    The pid is written before the wait, so `stop` finds it even if the copy dies on the way
-    up. The wait is only so that the command can say whether the board actually answered
-    rather than leaving you to guess.
-
-    The answer is re-read inside the lock, not before it: two commands that ask "is it up"
-    at the same moment both hear "no", and both would start a server. The lock is what
-    turns that pair of reads into one answer.
-    """
     home = config.home()
     home.mkdir(parents=True, exist_ok=True)
     url = _board_url()
     with daemon.only_one(daemon.lock_path(home)) as alone:
         if not alone:
-            # Someone else is starting it. Their child is the one that will serve, so wait
-            # for it rather than starting a second on the same port.
             for _ in range(50):
                 if daemon.answering(url):
                     print(f"Another `zrb-board -d` started it: serving at {url}.")
@@ -403,14 +482,11 @@ def background() -> None:
         if recorded is not None and daemon.running(recorded):
             recorded_id = daemon.read_identity(daemon.pid_path(home))
             if recorded_id and recorded_id == daemon.started_at(recorded):
-                # A live pid that does not answer yet is a board still coming up -- slow
-                # disk, slow import -- and starting a second one would fight it for the port.
                 print(
                     f"pid {recorded} is recorded as the board and is still running, though "
                     f"nothing answers at {url} yet: `zrb-board status` will say more."
                 )
                 return
-            # Something else holds that pid now, so the file is stale rather than slow.
             daemon.pid_path(home).unlink(missing_ok=True)
         log = daemon.log_path(home)
         pid = daemon.detach([sys.executable, "-m", "board.app"], log)
@@ -428,8 +504,6 @@ def background() -> None:
 
 def main() -> None:
     args = sys.argv[1:]
-    # `zrb-board init-path` is how a shell points ZRB_INIT_SCRIPTS at the agent's side of
-    # the board (board/zrb_init.py); it prints a path and starts nothing.
     if args == ["init-path"]:
         print(Path(__file__).with_name("zrb_init.py"))
         return
@@ -453,8 +527,6 @@ def main() -> None:
     if args == ["status"]:
         print(daemon.describe(daemon.pid_path(config.home()), _board_url()))
         return
-    # An argument this program does not know used to start a server anyway: `--version`
-    # served the board and said nothing about the version. Say so and start nothing.
     if args:
         print(f"zrb-board: unknown argument {args[0]!r}", file=sys.stderr)
         print("Run `zrb-board --help` for what it takes.", file=sys.stderr)

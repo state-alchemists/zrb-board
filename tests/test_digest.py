@@ -1,107 +1,124 @@
-from board import digest
+from board import digest, scene
+from conftest import TINY_PNG_DATA_URL
 
 
-def _note(quote: str, author: str = "tara", block: str = "b_1") -> dict:
-    return {
-        "id": "a1",
-        "block": block,
-        "quote": quote,
-        "note": "this is the part I would argue with",
-        "author": author,
-        "resolved": False,
-    }
-
-
-def test_should_place_the_note_after_the_line_it_quotes(store):
-    doc = store.create("0001-question", "# Q\n\nalpha\n\nbeta\n")
-    text = digest.build_digest(doc, [_note("beta")])
-    lines = text.splitlines()
-    quoted = lines.index("beta")
-    assert lines[quoted + 1] == ""
-    assert "⟦a1 · tara" in lines[quoted + 2]
-
-
-def test_should_list_an_unplaceable_note_instead_of_guessing(store):
-    doc = store.create("0001-question", "# Q\n\nalpha\n")
-    text = digest.build_digest(doc, [_note("text that is gone")])
-    assert "## unplaced annotations" in text
-    assert "text that is gone" not in text.split("## unplaced")[0]
-
-
-def test_should_mark_a_resolved_note(store):
-    doc = store.create("0001-question", "# Q\n\nalpha\n")
-    note = {**_note("alpha"), "resolved": True}
-    assert "resolved" in digest.build_digest(doc, [note])
-
-
-def test_should_count_the_annotations_in_the_header(store):
-    doc = store.create("0001-question", "# Q\n\nalpha\n")
-    text = digest.build_digest(doc, [_note("alpha"), _note("alpha")])
-    assert "2 annotation(s)" in text
-
-
-def test_should_say_when_a_note_carries_a_drawing(store):
-    doc = store.create("0001-question", "# Q\n\nalpha\n")
-    drawn = {**_note("alpha"), "strokes": [{"points": []}, {"points": []}]}
-    assert "✎ 2" in digest.build_digest(doc, [drawn])
-
-
-def test_should_describe_a_drawing_that_has_no_note(store):
-    doc = store.create("0001-question", "# Q\n\nalpha\n")
-    drawn = {**_note("alpha"), "note": "", "strokes": [{"points": []}]}
-    assert "no note" in digest.build_digest(doc, [drawn])
-
-
-def test_should_place_a_note_whose_source_line_carries_emphasis(store):
-    doc = store.create("0001-question", "# Q\n\n**Go:** when words are not enough\n")
-    text = digest.build_digest(doc, [_note("when words are not enough")])
-    assert "## unplaced" not in text
-
-
-def test_should_place_a_note_whose_source_line_carries_a_link(store):
-    # A tool sends the block's visible words, which is what the page shows a link as:
-    # its text, never its url. The digest has to read the source line the same way.
-    doc = store.create("0001-question", "# Q\n\nSee [zrb](https://x.y) for more.\n")
-    text = digest.build_digest(doc, [_note("See zrb for more.")])
-    assert "## unplaced" not in text
-
-
-def test_should_place_a_note_on_a_heading_or_a_list_item(store):
-    doc = store.create("0001-question", "# Q\n\n## Options\n\n- one\n")
-    assert "## unplaced" not in digest.build_digest(
-        doc, [_note("Options"), _note("one")]
+def test_build_map_is_compact_and_groups_frames_connections_and_sketches(store):
+    store.create("sys", title="System Map")
+    els, _ = scene.apply_patch(
+        [],
+        [
+            {"op": "add_frame", "id": "f1", "title": "Core"},
+            {"op": "add_node", "id": "api", "text": "API Gateway", "frame": "f1"},
+            {"op": "add_node", "id": "db", "text": "Database", "frame": "f1", "place": "right_of:api"},
+            {"op": "connect", "id": "e1", "from": "api", "to": "db", "label": "SQL"},
+        ],
+    )
+    # Add a pasted image and two overlapping freehand strokes near the image.
+    els.append(
+        {
+            "id": "img1",
+            "type": "image",
+            "fileId": "file1",
+            "x": 600,
+            "y": 100,
+            "width": 300,
+            "height": 200,
+            "version": 1,
+            "versionNonce": 1,
+            "isDeleted": False,
+        }
+    )
+    els.extend(
+        [
+            {
+                "id": "s1",
+                "type": "freedraw",
+                "x": 620,
+                "y": 120,
+                "width": 40,
+                "height": 40,
+                "points": [[0, 0], [40, 40]],
+                "version": 1,
+                "versionNonce": 1,
+                "isDeleted": False,
+            },
+            {
+                "id": "s2",
+                "type": "freedraw",
+                "x": 635,
+                "y": 135,
+                "width": 30,
+                "height": 30,
+                "points": [[0, 0], [30, 30]],
+                "version": 1,
+                "versionNonce": 2,
+                "isDeleted": False,
+            },
+        ]
+    )
+    board, _ = store.save(
+        "sys",
+        els,
+        files={"file1": {"id": "file1", "mimeType": "image/png", "dataURL": TINY_PNG_DATA_URL}},
+        actor="go",
     )
 
+    text = digest.build_map(board, events=store.events("sys"))
+    assert "# System Map (board: sys)" in text
+    assert '### [f1] "Core"' in text
+    assert '[api] rect "API Gateway"' in text
+    assert '[e1] [api] --"SQL"--> [db]' in text
+    assert "[img1] image" in text
+    assert "overlaid: 2 stroke(s)" in text
+    assert "[sketch_1] 2 stroke(s)" in text
+    assert "near [img1]" in text
+    # Huge token efficiency vs raw Excalidraw JSON
+    raw_len = len((store.boards_dir / "sys.excalidraw").read_text(encoding="utf-8"))
+    assert len(text) < raw_len / 4
 
-def test_should_place_a_note_whose_line_carries_an_image(store):
-    # An image shows no words at all: the block's text loses the tag, so the quote a
-    # tool sends for that line has no image in it either.
-    doc = store.create("0001-question", "# Q\n\nBefore ![d](d.png) after\n")
-    text = digest.build_digest(doc, [_note("Before after")])
-    assert "## unplaced" not in text
 
-
-def test_should_place_a_note_on_a_quote_that_runs_over_a_hard_wrapped_line(store):
-    # The block is one run of words while the source is wrapped, so the search has to see
-    # the lines as one: the note belongs beside the line the quote starts on.
-    doc = store.create(
-        "0001-question", "# Q\n\nThis is a paragraph\nthat continues here.\n"
+def test_build_zoom_resolves_frame_element_neighbors_and_image_paths(store):
+    store.create("zoomable", title="Zoom Test")
+    els, _ = scene.apply_patch(
+        [],
+        [
+            {"op": "add_frame", "id": "f1", "title": "Auth"},
+            {"op": "add_node", "id": "a", "text": "Login Handler\nMulti-line detailed spec", "frame": "f1"},
+            {"op": "add_node", "id": "b", "text": "Token Store", "place": "right_of:a"},
+            {"op": "connect", "id": "e1", "from": "a", "to": "b", "label": "issues"},
+        ],
     )
-    text = digest.build_digest(doc, [_note("This is a paragraph that continues here.")])
-    lines = text.splitlines()
-    quoted = lines.index("This is a paragraph")
-    assert "⟦a1 · tara" in lines[quoted + 2]
-    assert "## unplaced" not in text
-
-
-def test_should_place_a_note_on_a_table_row(store):
-    # A row is its cells on the page; the source's pipes are not words. The tool sends the
-    # words the board renders, and the note lands beside the table's block -- which starts
-    # at the header row, because the whole table is one block.
-    doc = store.create(
-        "0001-question", "# Q\n\n| Name | Value |\n| --- | --- |\n| foo | bar |\n"
+    els.append(
+        {
+            "id": "img1",
+            "type": "image",
+            "fileId": "file1",
+            "x": 50,
+            "y": 400,
+            "width": 200,
+            "height": 150,
+            "version": 1,
+            "versionNonce": 1,
+            "isDeleted": False,
+        }
     )
-    text = digest.build_digest(doc, [_note("foo bar")])
-    assert "## unplaced" not in text
-    lines = text.splitlines()
-    assert lines[lines.index("| Name | Value |") + 2].startswith("⟦a1 · tara")
+    board, _ = store.save(
+        "zoomable",
+        els,
+        files={"file1": {"id": "file1", "mimeType": "image/png", "dataURL": TINY_PNG_DATA_URL}},
+    )
+
+    z_frame = digest.build_zoom(board, "f1", asset_path_of=store.asset_path)
+    assert 'Zoom on frame [f1] "Auth"' in z_frame
+    assert "Multi-line detailed spec" in z_frame
+    assert "[b]" in z_frame  # connected neighbor included
+
+    z_img = digest.build_zoom(board, "img1", asset_path_of=store.asset_path)
+    assert "file=" in z_img
+    assert ".png" in z_img
+
+    z_box = digest.build_zoom(board, "0,350,300,250", asset_path_of=store.asset_path)
+    assert "[img1]" in z_box
+
+    z_missing = digest.build_zoom(board, "nope")
+    assert "not found" in z_missing

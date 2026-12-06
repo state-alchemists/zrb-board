@@ -1,41 +1,15 @@
-"""A mark becomes a turn, and the answer lands in the margin beside what was marked.
+"""A canvas nudge becomes an agent turn, and the answer lands right on the board.
 
-`board/zrb_init.py` registers `board_nudge` on zrb's chat task, so a passage Go marks in
-the browser is answered without anyone typing first. A trigger is a callable returning an
-async iterable, and every item it yields is a user turn (`zrb/llm/ui/trigger.py:1-11`).
+`board/zrb_init.py` registers `board_nudge` on zrb's chat task so a selection, sketch,
+or sticky note Go nudges in the browser wakes the agent without typing in chat.
 
-Six rules this file exists to keep:
-
-- **Off unless switched on.** A mark may start a turn only while `ZRB_BOARD_NUDGE` is set.
-  The switch is read at every look, but the trigger is registered once, when the chat
-  starts, so switching it on is a new chat and switching it off is the next look.
-- **Marking has to have stopped.** A turn starts only once the newest mark is `NUDGE_SETTLE`
-  seconds old — thirty by default. Somebody still adding marks has not finished the ones
-  already in the queue, and an answer that arrives while the next selection is being dragged
-  is an interruption rather than help. Measured from the newest mark rather than from the one
-  about to be answered, so a run of marks is answered after the run.
-- **One mark, one turn, claimed one at a time.** A ledger of claimed ids sits beside the
-  inbox, and an id is written into it immediately before that mark is yielded — never for a
-  whole batch. Claiming the inbox up front would lose every mark after the first if the
-  chat stopped between turns: still in the inbox, already counted as answered.
-- **A claim is a lease, not a tombstone.** The claim carries the time it was made, and one
-  older than `CLAIM_TTL_SECONDS` stops counting. A claim written for a turn that never ran
-  — the chat was killed between the claim and the yield — would otherwise hide that mark
-  from every later chat: still in the inbox, and skipped for ever.
-- **One chat claims at a time.** Reading the inbox and writing the ledger is a
-  read-modify-write, and two chats on one board are two trigger loops: without a lock both
-  see the same mark unclaimed and both answer it. The claim runs under `daemon.only_one`,
-  the same advisory file lock that stops two `-d` starting two servers, and a chat that
-  finds it held takes the next look instead of waiting.
-- **A stamp is not an identity.** Stamps are good to the second, so two marks made together
-  share one. The id is `store.mark_id(line)` — a hash of the mark's own words — so two
-  passages marked in the same second stay two marks, and retiring one leaves the other.
-- **Nothing here imports zrb.** Only `zrb_init.py` needs zrb, so the server, the tests and
-  a one-off `python -c` can all read this file.
-
-The inbox is read as a file, not over HTTP: the trigger runs on the machine that holds the
-board, and a poll that needed the server answering would fall silent exactly when the
-board is down — which is when a mark most deserves to survive.
+Six invariants this module preserves:
+- Off unless `ZRB_BOARD_NUDGE` is set.
+- Waits until no new mark has arrived for `ZRB_BOARD_NUDGE_SETTLE` seconds (default 30s).
+- Claims one mark at a time in `.board/nudge.json`, right before yielding its turn.
+- Claims are leases (10-minute TTL), never tombstones.
+- Claim read-modify-write runs under `daemon.only_one` file lock across multiple chats.
+- Reads `.board/inbox.md` directly from disk so marks survive a stopped server.
 """
 
 from __future__ import annotations
@@ -43,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -52,53 +27,74 @@ from board import config, daemon, store
 INBOX_NAME = "inbox.md"
 LEDGER_NAME = "nudge.json"
 LEDGER_LOCK_NAME = "nudge.lock"
-# Ten minutes: longer than any turn this trigger starts, and short enough that a chat killed
-# mid-turn costs a repeat rather than a mark.
 CLAIM_TTL_SECONDS = 600.0
+
+_TARGETS_RE = re.compile(r"\[targets:\s*([^\]]+)\]")
+_SNAPSHOT_RE = re.compile(r"\[snapshot:\s*([^\]]+)\]")
+
+
+def format_canvas_mark(
+    board_name: str,
+    *,
+    targets: list[str] | None = None,
+    snapshot_path: str = "",
+    message: str = "",
+) -> str:
+    """Format a structured, human-readable inbox mark string."""
+    parts = [f"board: {board_name.strip()}"]
+    clean_targets = [t.strip() for t in (targets or []) if t.strip()]
+    if clean_targets:
+        parts.append(f"[targets: {','.join(clean_targets)}]")
+    if snapshot_path.strip():
+        parts.append(f"[snapshot: {snapshot_path.strip()}]")
+    head = " ".join(parts)
+    clean_msg = " ".join(message.splitlines()).strip()
+    return f"{head} — {clean_msg}" if clean_msg else head
 
 
 @dataclass(frozen=True)
 class Mark:
-    """One inbox line read: which entry it is, when, which document, and what passage."""
+    """One inbox entry: identity, timestamp, board name, optional targets/snapshot/message."""
 
     id: str
     stamp: str
     name: str
-    quote: str = ""
+    message: str = ""
+    targets: tuple[str, ...] = ()
+    snapshot: str = ""
 
     def prompt(self) -> str:
-        """The turn this mark is worth, in words an agent can act on.
-
-        The passage is what makes the answer a note rather than a sentence: `BoardNote`
-        anchors by quotation, so a mark that carries none is answered in the chat and says
-        so, instead of the turn inventing a quote to hang an answer on. Retirement names
-        the id rather than a stamp, because a stamp can belong to two marks at once.
-
-        The arguments are JSON strings, not the passage pasted between quote marks: a
-        selected passage can contain `"` all by itself, and `BoardNote("doc", "He said
-        "no"")` is not a call anybody can read — least of all the agent it is addressed to.
-        """
+        """Turn prompt handed to the agent: concise, scoped, and actionable."""
         retire = f"BoardRetireMarks(id={json.dumps(self.id)})"
-        name = json.dumps(self.name)
-        if not self.quote:
-            return (
-                f"board: {self.name} is marked, with no passage chosen. "
-                f"Read it with BoardRead({name}), answer here in the chat — there is no "
-                f"quotation to anchor a note to — and then retire this mark: {retire}."
+        bname = json.dumps(self.name)
+        lines: list[str] = [f"board: {self.name} was nudged by the user."]
+
+        if self.targets:
+            target_arg = ",".join(self.targets)
+            lines.append(f"Selected targets: {target_arg}")
+        if self.message:
+            lines.append(f"\n> {self.message}")
+        if self.snapshot:
+            lines.append(
+                f"\nComposited visual snapshot (includes pasted images and sketches): {self.snapshot}"
             )
-        return (
-            f"board: {self.name} is marked, on this passage:\n\n"
-            f"> {self.quote}\n\n"
-            f"Read the document, answer that passage in the margin with "
-            f"BoardNote({name}, {json.dumps(self.quote)}, your answer) — the quotation is "
-            f"what anchors it — and then retire this mark: {retire}. If that passage can no "
-            f"longer be anchored, because the words were edited or moved, answer in the "
-            f"chat and say so rather than guessing at a quotation."
+
+        if self.targets:
+            target_arg = json.dumps(",".join(self.targets))
+            read_hint = f"Inspect with BoardZoom({bname}, {target_arg}) (and BoardMap({bname}) if you need wider context)."
+        else:
+            read_hint = f"Inspect with BoardMap({bname})."
+
+        lines.append(
+            f"\n{read_hint} Reply directly on the canvas with BoardPatch({bname}, [...]) "
+            f"(e.g. add_note beside the target, add_node, connect, or layout), keep your "
+            f"chat message brief, and then retire this mark: {retire}."
         )
+        return "\n".join(lines)
 
 
 def read_inbox_marks(meta: Path) -> list[Mark]:
-    """Every mark in the inbox, oldest first, read the way the inbox writes them."""
+    """Every mark in the inbox, oldest first."""
     path = meta / INBOX_NAME
     if not path.is_file():
         return []
@@ -111,31 +107,41 @@ def read_inbox_marks(meta: Path) -> list[Mark]:
 
 
 def _read_mark_line(line: str) -> Mark | None:
-    """`- <stamp> — board: <name> — <passage>`, or `None` for a line that is not a mark.
-
-    A mark from before the passage was carried reads `board: <name>` and nothing else, so
-    the em dash and the quotation are both optional here.
-    """
+    """Parse `- <stamp> — board: <name> [targets: ...] [snapshot: ...] — <message>`."""
     stamp, _, text = line.strip().removeprefix("- ").partition(" — ")
     if not stamp or not text.startswith("board:"):
         return None
     said = text.removeprefix("board:").strip()
-    name, _, quote = said.partition(" — ")
+    head, _, message = said.partition(" — ")
+
+    targets: tuple[str, ...] = ()
+    tmatch = _TARGETS_RE.search(head)
+    if tmatch:
+        targets = tuple(t.strip() for t in tmatch.group(1).split(",") if t.strip())
+        head = _TARGETS_RE.sub("", head)
+
+    snapshot = ""
+    smatch = _SNAPSHOT_RE.search(head)
+    if smatch:
+        snapshot = smatch.group(1).strip()
+        head = _SNAPSHOT_RE.sub("", head)
+
+    name = head.strip() or "the board"
     return Mark(
         id=store.mark_id(line),
         stamp=stamp.strip(),
-        name=name.strip() or "the board",
-        quote=quote.strip(),
+        name=name,
+        message=message.strip(),
+        targets=targets,
+        snapshot=snapshot,
     )
 
 
 def _now() -> datetime:
-    """The clock claims are compared against, aware like the stamps the inbox writes."""
     return datetime.now().astimezone()
 
 
 def _made_at(stamp: str | None) -> datetime | None:
-    """When a stamp says something happened, or `None` when nothing can read it."""
     if not stamp:
         return None
     try:
@@ -146,12 +152,7 @@ def _made_at(stamp: str | None) -> datetime | None:
 
 
 def quiet_for(meta: Path) -> float:
-    """Seconds since the newest mark was made — infinite when the inbox holds none.
-
-    From the newest, not from the oldest unclaimed: somebody adding a third mark has not
-    finished the first two, so the whole queue waits for them. A stamp nothing can read is
-    left out rather than holding the queue for ever.
-    """
+    """Seconds since the newest mark was made — infinite when the inbox holds none."""
     newest = None
     for mark in read_inbox_marks(meta):
         made = _made_at(mark.stamp)
@@ -163,7 +164,6 @@ def quiet_for(meta: Path) -> float:
 
 
 def _ledger(meta: Path) -> dict[str, datetime]:
-    """The ids a turn has been spent on, and when. An unreadable ledger costs a repeat."""
     path = meta / LEDGER_NAME
     if not path.is_file():
         return {}
@@ -172,18 +172,11 @@ def _ledger(meta: Path) -> dict[str, datetime]:
     except (ValueError, OSError, AttributeError):
         return {}
     if isinstance(claims, list):
-        # Written before a claim carried its time. Trust it once: the next write dates it.
         claims = dict.fromkeys(claims)
     return {identity: _made_at(when) or _now() for identity, when in claims.items()}
 
 
 def _live_claims(meta: Path) -> dict[str, datetime]:
-    """Claims still worth keeping: not expired, and about a line still in the inbox.
-
-    Dropping the retired ones keeps the ledger the size of the queue rather than the size of
-    every mark ever made — and it is what lets a mark identical to a retired one be answered
-    later instead of being skipped by an id left over from the one before it.
-    """
     inbox = {mark.id for mark in read_inbox_marks(meta)}
     now = _now()
     lease = timedelta(seconds=CLAIM_TTL_SECONDS)
@@ -195,36 +188,17 @@ def _live_claims(meta: Path) -> dict[str, datetime]:
 
 
 def claimed_ids(meta: Path) -> set[str]:
-    """The marks a turn is live on: claimed, and not older than the lease."""
     return set(_live_claims(meta))
 
 
 def next_unread_mark(meta: Path, settle: float | None = None) -> Mark | None:
-    """The oldest mark nobody is answering, claimed in the ledger before it is handed over.
-
-    Three refusals before anything is taken:
-
-    - **marking has to have stopped** — nothing is claimed while the newest mark is younger
-      than *settle* seconds, which defaults to `config.nudge_settle()`. A selection made a
-      moment ago may be one of three, and answering the first while the second is being
-      dragged is the interruption this feature is supposed to save somebody from.
-    - **another chat must not be claiming** — the ledger is read, decided on, and written
-      back, so two trigger loops that did that at once would both see the same mark
-      unclaimed. The whole claim is held under one file lock, and a chat that finds it taken
-      looks again rather than waiting: the other chat is doing the same job.
-    - **a claim has to be live to count** — a claim is a lease and expires, so a chat killed
-      between claiming a mark and running its turn leaves the mark answerable.
-
-    Two lines with identical words share an id, and therefore count as one mark. That is the
-    one thing the words cannot tell apart — and `store.notify` refuses to write the same mark
-    twice inside a couple of seconds, so the queue does not hold two of them.
-    """
+    """The oldest unclaimed mark once marking has settled, claimed atomically under lock."""
     settle = config.nudge_settle() if settle is None else settle
     if quiet_for(meta) < settle:
         return None
     with daemon.only_one(meta / LEDGER_LOCK_NAME) as mine:
         if not mine:
-            return None  # another chat is claiming; this one looks again next time
+            return None
         claims = _live_claims(meta)
         for mark in read_inbox_marks(meta):
             if mark.id in claims:
@@ -236,12 +210,10 @@ def next_unread_mark(meta: Path, settle: float | None = None) -> Mark | None:
 
 
 def _temporary(path: Path) -> Path:
-    """A scratch name of this process's own: two chats must not write one temporary file."""
     return path.with_name(f"{path.name}.{os.getpid()}.tmp")
 
 
 def write_ledger(meta: Path, claims: dict[str, datetime]) -> None:
-    """Replace the ledger atomically: a reader never sees half a file."""
     meta.mkdir(parents=True, exist_ok=True)
     path = meta / LEDGER_NAME
     temporary = _temporary(path)
@@ -251,13 +223,7 @@ def write_ledger(meta: Path, claims: dict[str, datetime]) -> None:
 
 
 async def board_nudge():
-    """Yield one turn per unclaimed mark, then look again after `NUDGE_EVERY` seconds.
-
-    This is the shape `append_trigger` takes — a callable returning an async iterable. The
-    switch is read before every look, not once at the start, so turning the nudge off takes
-    effect at the next look rather than at the next chat; while it is off this generator
-    simply yields nothing and keeps sleeping.
-    """
+    """Yield one turn per unclaimed mark, polling every `NUDGE_EVERY` seconds."""
     while True:
         if config.nudge_enabled():
             for mark in _claim_in_order(config.meta_dir()):
@@ -266,23 +232,13 @@ async def board_nudge():
 
 
 def _claim_in_order(meta: Path, enabled=config.nudge_enabled, settle: float | None = None):
-    """Claim marks one at a time, asking *enabled* before each, until the inbox is empty.
-
-    A generator of its own so the claim for each mark happens as that mark is reached —
-    after the turn before it has finished, and never for marks that are only queued — and
-    so the switch can stop the queue between two marks rather than after all of them.
-    `next_unread_mark` holds the same queue while marking is still going on.
-    """
     while enabled():
         try:
             mark = next_unread_mark(meta, settle)
         except OSError:
-            return  # no board folder yet is a wait, not a failure
+            return
         if mark is None:
             return
         if mark.id not in {other.id for other in read_inbox_marks(meta)}:
-            # Retired between the claim and this line: `BoardRetireMarks` can land in that
-            # gap, and a turn for a mark somebody has just cleared would answer work they
-            # explicitly took back. The claim dies with the line, so nothing is owed.
             return
         yield mark

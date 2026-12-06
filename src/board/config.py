@@ -1,32 +1,27 @@
-"""Where the board keeps its documents, and how to point it elsewhere.
+"""Where the board keeps its scenes, assets, and metadata, and how to point it elsewhere.
 
-Nothing of yours lives in the checkout. A board is a folder of markdown with a
-folder of notes beside it:
+Nothing of yours lives in the checkout. A board home is one folder:
 
-    <home>/docs       one markdown file per document — the truth
-    <home>/.board     annotations, ink, and the marker inbox — the sidecar
+    <home>/boards     one `.excalidraw` JSON file per board — the truth
+    <home>/assets     content-addressed pasted images (externalized from scene JSON)
+    <home>/.board     nudge inbox, claim ledger, change log, and visual snapshots
 
 <home> is `$ZRB_BOARD_HOME`, `~/.zrb/board` by default: the same shape as
-zrb-avatar's `~/.zrb/avatar`. The `ZRB` is not hard-coded. It is read from the
-bare `_ZRB_ENV_PREFIX` that zrb takes its own settings prefix from, so a
-white-labeled zrb points this at its own variables without a code change here.
+zrb-avatar's `~/.zrb/avatar`. The `ZRB` prefix is read from `_ZRB_ENV_PREFIX`
+so a white-labeled zrb points this at its own variables without a code change.
 
 Every setting is `$<prefix>_BOARD_<NAME>`:
 
-    HOME    the folder above; `~` is expanded
-    DOCS    the documents folder alone, instead of `<home>/docs`
-    META    the notes folder alone, instead of `<home>/.board`
-    HOST    the address to bind — 127.0.0.1 by default, because this is a desk
-    PORT    8765 by default
-    NUDGE   `1` lets a mark start a turn on its own; off by default
-    NUDGE_EVERY
-            seconds between looks at the inbox, 15 by default
-    NUDGE_SETTLE
-            seconds of no new marks before a turn starts, 30 by default
-
-The environment is read when the server starts, not when this module is
-imported, so a test can point `DOCS` at a temporary folder and a shell can
-change its mind without anything else being reloaded.
+    HOME          the folder above; `~` is expanded
+    BOARDS        the boards folder alone, instead of `<home>/boards`
+    ASSETS        the externalized images folder alone, instead of `<home>/assets`
+    META          the sidecar folder alone, instead of `<home>/.board`
+    DOCS          legacy markdown folder (untouched by the canvas board)
+    HOST          the address to bind — 127.0.0.1 by default, because this is a desk
+    PORT          8765 by default
+    NUDGE         `1` lets a canvas mark start a turn on its own; off by default
+    NUDGE_EVERY   seconds between looks at the inbox, 15 by default
+    NUDGE_SETTLE  seconds of no new marks before a turn starts, 30 by default
 """
 
 from __future__ import annotations
@@ -38,15 +33,8 @@ PREFIX_VAR = "_ZRB_ENV_PREFIX"
 DEFAULT_PREFIX = "ZRB"
 DEFAULT_HOME = "~/.zrb/board"
 DEFAULT_HOST = "127.0.0.1"
-# Quad digits, easy to say and to type; nothing is registered to it. It only has to stay
-# clear of zrb's web port (21213), which a board URL is often pasted next to -- and it is
-# a default, not a decision: ZRB_BOARD_PORT moves it.
 DEFAULT_PORT = 8765
-# Fifteen seconds: fast enough that a mark feels answered, slow enough that a mark made
-# while a turn is running is not read again and again for the length of that turn.
 DEFAULT_NUDGE_EVERY = 15.0
-# Thirty seconds of no new marks: long enough for a run of three marks made one after
-# another to finish, short enough that the answer still feels like a reply to what you did.
 DEFAULT_NUDGE_SETTLE = 30.0
 
 
@@ -66,18 +54,33 @@ def _folder(setting: str, fallback: Path) -> Path:
 
 
 def home() -> Path:
-    """The board's own folder, holding `docs/` and `.board/`."""
+    """The board's own folder, holding `boards/`, `assets/`, and `.board/`."""
     return Path(os.path.expanduser(env_get("HOME", DEFAULT_HOME)))
 
 
+def boards_dir() -> Path:
+    """Where `.excalidraw` board scenes are read and written."""
+    return _folder("BOARDS", home() / "boards")
+
+
+def assets_dir() -> Path:
+    """Where pasted/uploaded images are stored by content hash."""
+    return _folder("ASSETS", home() / "assets")
+
+
 def docs_dir() -> Path:
-    """Where the markdown is read and written."""
+    """Legacy markdown documents folder (preserved, never modified by canvas routes)."""
     return _folder("DOCS", home() / "docs")
 
 
 def meta_dir() -> Path:
-    """Where the annotations and the marker inbox are kept."""
+    """Where the nudge inbox, claim ledger, change log, and snapshots live."""
     return _folder("META", home() / ".board")
+
+
+def snapshots_dir() -> Path:
+    """Where composited visual snapshots exported for the agent live."""
+    return meta_dir() / "snapshots"
 
 
 def host() -> str:
@@ -89,11 +92,7 @@ def port() -> int:
 
 
 def nudge_enabled() -> bool:
-    """Whether a mark may start a turn. Off unless `..._BOARD_NUDGE` says otherwise.
-
-    A program that starts turns on your behalf should be one you switched on, so the
-    absence of the variable is a no, not a default to be guessed at.
-    """
+    """Whether a mark may start a turn. Off unless `..._BOARD_NUDGE` says otherwise."""
     return env_get("NUDGE").strip().lower() in ("1", "true", "yes", "on")
 
 
@@ -107,14 +106,7 @@ def nudge_every() -> float:
 
 
 def nudge_settle() -> float:
-    """How long marking has to have stopped before a turn starts, in seconds.
-
-    A mark is a selection somebody made a second ago and may be about to replace, or the
-    first of three. Answering it while the next one is still being dragged is an
-    interruption, not help, so the queue waits until nothing new has arrived for this long.
-    `0` means "answer the moment a mark lands", which is only right if marks come one at a
-    time and slowly.
-    """
+    """How long marking has to have stopped before a turn starts, in seconds."""
     said = env_get("NUDGE_SETTLE").strip()
     try:
         return float(said) if said else DEFAULT_NUDGE_SETTLE
@@ -123,13 +115,7 @@ def nudge_settle() -> float:
 
 
 def url() -> str:
-    """Where the board is *reached*, from the address it *binds*.
-
-    A bind address is not always a place to connect: `0.0.0.0` and `::` mean "every
-    address", so they are reached at the loopback. An IPv6 literal is bracketed, or the
-    colon in it reads as the port separator. Both the agent's tools and the command line
-    ask this, so `zrb-board status` and `BoardState` cannot disagree about where it is.
-    """
+    """Where the board is *reached*, from the address it *binds*."""
     address = host().strip() or DEFAULT_HOST
     if address in ("0.0.0.0", "::"):
         address = "127.0.0.1"
