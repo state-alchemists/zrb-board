@@ -14,8 +14,10 @@ import json
 import os
 import queue
 import re
+import secrets
 import tempfile
 import threading
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -28,6 +30,10 @@ REV_LENGTH = 12
 REPEAT_SECONDS = 2.0
 MAX_EVENTS = 250
 MAX_ASSET_BYTES = 20 * 1024 * 1024  # 20 MB guard per pasted image
+ORPHAN_ASSET_TTL_SECONDS = 3600.0
+
+_MARK_TARGETS_RE = re.compile(r"\[targets:\s*([^\]]+)\]")
+_MARK_SNAPSHOT_RE = re.compile(r"\[snapshot:\s*([^\]]+)\]")
 
 MIME_TO_EXT = {
     "image/png": ".png",
@@ -132,6 +138,17 @@ def _mark_stamp(line: str) -> datetime | None:
 def mark_id(line: str) -> str:
     """A short identity for one inbox entry, derived from the line itself."""
     return hashlib.sha256(line.strip().encode("utf-8")).hexdigest()[:16]
+
+
+def mark_board_name(line: str) -> str | None:
+    """Extract the board name referenced by an inbox mark line, if any."""
+    stamp, _, text = line.strip().removeprefix("- ").partition(" — ")
+    if not stamp or not text.startswith("board:"):
+        return None
+    head, _, _ = text.removeprefix("board:").strip().partition(" — ")
+    head = _MARK_TARGETS_RE.sub("", head)
+    head = _MARK_SNAPSHOT_RE.sub("", head)
+    return head.strip() or None
 
 
 def _repeats_newest(inbox: str, said: str, stamp: str) -> bool:
@@ -453,6 +470,17 @@ class Store:
                 if not el.get("isDeleted") and el.get("fileId")
             }
             merged_files = {fid: meta for fid, meta in merged_files.items() if fid in referenced}
+            old_assets = {
+                str(meta["assetId"])
+                for meta in current.files.values()
+                if meta.get("assetId")
+            }
+            new_assets = {
+                str(meta["assetId"])
+                for meta in merged_files.values()
+                if meta.get("assetId")
+            }
+            dropped_assets = old_assets - new_assets
 
             changes = diff_elements(current.elements, merged_elements)
             new_rev = scene_rev(merged_elements, new_title)
@@ -463,6 +491,8 @@ class Store:
             self._write_board_file(
                 self._board_path(name), new_title, merged_elements, merged_state, merged_files
             )
+            if dropped_assets:
+                self._gc_unreferenced_assets(candidate_ids=dropped_assets)
             board = self.read(name)
             if changes:
                 self._append_event(
@@ -489,12 +519,30 @@ class Store:
 
     def remove(self, name: str) -> dict[str, Any]:
         with self._lock:
-            self.read(name)
+            board = self.read(name)
+            removed_assets = {
+                str(meta["assetId"])
+                for meta in board.files.values()
+                if meta.get("assetId")
+            }
             self._board_path(name).unlink()
             self._event_path(name).unlink(missing_ok=True)
             self._remove_board_snapshots(name)
-            self._gc_unreferenced_assets()
+            self._retire_board_marks(name)
+            self._gc_unreferenced_assets(candidate_ids=removed_assets)
             return {"name": name, "removed": True}
+
+    def _retire_board_marks(self, board_name: str) -> int:
+        kept: list[str] = []
+        retired = 0
+        for line in self.inbox().splitlines(keepends=True):
+            if mark_board_name(line) == board_name:
+                retired += 1
+                continue
+            kept.append(line)
+        if retired:
+            self._atomic_write(self.inbox_path, "".join(kept))
+        return retired
 
     def _remove_board_snapshots(self, board_name: str) -> None:
         if not self.snapshots_dir.is_dir():
@@ -511,7 +559,11 @@ class Store:
             png_file.unlink(missing_ok=True)
             meta_file.unlink(missing_ok=True)
 
-    def _gc_unreferenced_assets(self) -> None:
+    def _gc_unreferenced_assets(
+        self,
+        candidate_ids: set[str] | None = None,
+        orphan_ttl_seconds: float | None = ORPHAN_ASSET_TTL_SECONDS,
+    ) -> None:
         if not self.assets_dir.is_dir():
             return
         referenced: set[str] = set()
@@ -520,9 +572,20 @@ class Store:
                 aid = meta.get("assetId")
                 if aid:
                     referenced.add(str(aid))
+        now = time.time()
         for path in list(self.assets_dir.iterdir()):
-            if path.is_file() and path.stem not in referenced:
+            if not path.is_file() or path.stem in referenced:
+                continue
+            if candidate_ids is None or path.stem in candidate_ids:
                 path.unlink(missing_ok=True)
+                continue
+            if orphan_ttl_seconds is not None:
+                try:
+                    age = now - path.stat().st_mtime
+                except OSError:
+                    continue
+                if age >= orphan_ttl_seconds:
+                    path.unlink(missing_ok=True)
 
     # ------------------------------------------------------------------
     # Externalized Image Assets
@@ -540,10 +603,14 @@ class Store:
             raise InvalidAsset(f"image exceeds {MAX_ASSET_BYTES // (1024 * 1024)} MB limit")
 
         asset_id = hashlib.sha256(canonical_mime.encode("utf-8") + b"\x00" + data).hexdigest()[:16]
-        self.assets_dir.mkdir(parents=True, exist_ok=True)
-        path = self.assets_dir / f"{asset_id}{ext}"
-        if not path.is_file():
-            self._atomic_write_bytes(path, data)
+        with self._lock:
+            self._gc_unreferenced_assets(candidate_ids=set())
+            self.assets_dir.mkdir(parents=True, exist_ok=True)
+            path = self.assets_dir / f"{asset_id}{ext}"
+            if not path.is_file():
+                self._atomic_write_bytes(path, data)
+            else:
+                os.utime(path, None)
         return {
             "assetId": asset_id,
             "mimeType": canonical_mime,
@@ -617,26 +684,28 @@ class Store:
             raise InvalidAsset("empty snapshot")
         if len(png_bytes) > MAX_ASSET_BYTES:
             raise InvalidAsset("snapshot exceeds size limit")
-        # Ensure the board actually exists so snapshots are never orphaned.
-        self.read(board_name)
-        self.snapshots_dir.mkdir(parents=True, exist_ok=True)
-        stamp = _now_dt().strftime("%Y%m%d-%H%M%S")
-        digest = hashlib.sha256(png_bytes).hexdigest()[:8]
-        snap_id = f"{board_name}_{stamp}_{digest}"
-        path = self.snapshots_dir / f"{snap_id}.png"
-        self._atomic_write_bytes(path, png_bytes)
-        meta = {
-            "id": snap_id,
-            "board": board_name,
-            "targets": list(targets or []),
-            "label": label.strip(),
-            "created": _now_iso(),
-            "path": str(path),
-            "url": f"/api/snapshots/{snap_id}",
-        }
-        meta_path = self.snapshots_dir / f"{snap_id}.json"
-        self._atomic_write(meta_path, json.dumps(meta, indent=2) + "\n")
-        return meta
+        with self._lock:
+            # Ensure the board actually exists so snapshots are never orphaned.
+            self.read(board_name)
+            self.snapshots_dir.mkdir(parents=True, exist_ok=True)
+            stamp = _now_dt().strftime("%Y%m%d-%H%M%S-%f")
+            nonce = secrets.token_hex(4)
+            digest = hashlib.sha256(png_bytes).hexdigest()[:8]
+            snap_id = f"{board_name}_{stamp}_{nonce}_{digest}"
+            path = self.snapshots_dir / f"{snap_id}.png"
+            self._atomic_write_bytes(path, png_bytes)
+            meta = {
+                "id": snap_id,
+                "board": board_name,
+                "targets": list(targets or []),
+                "label": label.strip(),
+                "created": _now_iso(),
+                "path": str(path),
+                "url": f"/api/snapshots/{snap_id}",
+            }
+            meta_path = self.snapshots_dir / f"{snap_id}.json"
+            self._atomic_write(meta_path, json.dumps(meta, indent=2) + "\n")
+            return meta
 
     def snapshot_path(self, snap_id: str) -> Path | None:
         if not NAME_PATTERN.match(snap_id):

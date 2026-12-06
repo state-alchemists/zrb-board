@@ -59,6 +59,15 @@ test('partitionFiles externalizes only new dataURL images and reuses cached asse
   assert.equal(toUpload[0].fileId, 'f2');
   assert.equal(manifest.f1.assetId, 'hash1234');
   assert.equal('dataURL' in manifest.f1, false);
+
+  // When elements are supplied, files belonging only to deleted elements are excluded.
+  const elements = [
+    { id: 'img1', type: 'image', fileId: 'f1', isDeleted: false },
+    { id: 'img2', type: 'image', fileId: 'f2', isDeleted: true },
+  ];
+  const filtered = partitionFiles(files, cache, elements);
+  assert.equal(filtered.toUpload.length, 0);
+  assert.deepEqual(Object.keys(filtered.manifest), ['f1']);
 });
 
 test('selectionContext resolves container ids and recommends snapshots for images/sketches', () => {

@@ -78,13 +78,25 @@ export function reconcileElements(local, remote) {
  * Given Excalidraw's `files` map and a cache of already-uploaded `fileId -> assetMeta`,
  * return which files still need uploading and the lightweight `files` payload to save
  * (never embedding base64 dataURLs when an assetId is already known).
+ * When `elements` is provided, only files referenced by active (non-deleted) elements
+ * are included so deleted images are never re-uploaded.
  */
-export function partitionFiles(files, uploadedCache) {
+export function partitionFiles(files, uploadedCache, elements = null) {
   const toUpload = [];
   const manifest = {};
+  let activeFileIds = null;
+  if (Array.isArray(elements)) {
+    activeFileIds = new Set();
+    for (const el of elements) {
+      if (el && !el.isDeleted && el.fileId) {
+        activeFileIds.add(String(el.fileId));
+      }
+    }
+  }
 
   for (const [fileId, file] of Object.entries(files || {})) {
     if (!file || typeof file !== "object") continue;
+    if (activeFileIds && !activeFileIds.has(fileId)) continue;
     const cached = uploadedCache?.[fileId];
     if (cached && cached.assetId) {
       manifest[fileId] = {

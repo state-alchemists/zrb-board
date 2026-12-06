@@ -1,6 +1,10 @@
+import os
+import time
+
 import pytest
 
 from board.store import (
+    ORPHAN_ASSET_TTL_SECONDS,
     AssetNotFound,
     BoardExists,
     BoardNotFound,
@@ -214,3 +218,72 @@ def test_inbox_notify_and_retire(store):
         store.retire_marks(upto="not-a-timestamp")
     assert store.retire_marks() == 1
     assert store.inbox().strip() == ""
+
+
+def test_deleting_board_retires_only_its_inbox_marks(store):
+    store.create("ui")
+    store.create("ui-v2")
+    store.notify("board: ui [targets: n1] [snapshot: /tmp/s.png] — check layout")
+    store.notify("board: ui — general question")
+    store.notify("board: ui-v2 — keep this mark")
+    store.notify("unrelated inbox note")
+
+    store.remove("ui")
+    remaining = [line for line in store.inbox().splitlines() if line.strip()]
+    assert len(remaining) == 2
+    assert any("board: ui-v2" in line for line in remaining)
+    assert any("unrelated inbox note" in line for line in remaining)
+    assert not any("board: ui " in line or line.endswith("board: ui") for line in remaining)
+
+
+def test_saving_after_image_deletion_gcs_unreferenced_assets(store):
+    store.create("canvas")
+    store.create("other")
+    only_canvas_asset = store.save_asset(TINY_PNG_BYTES + b"only-canvas", "image/png")["assetId"]
+    shared_asset = store.save_asset(TINY_PNG_BYTES + b"shared", "image/png")["assetId"]
+    in_flight_asset = store.save_asset(TINY_PNG_BYTES + b"in-flight", "image/png")["assetId"]
+    stale_orphan = store.save_asset(TINY_PNG_BYTES + b"stale-orphan", "image/png")["assetId"]
+    stale_path = store.asset_path(stale_orphan)
+    assert stale_path is not None
+    old_mtime = time.time() - ORPHAN_ASSET_TTL_SECONDS - 60
+    os.utime(stale_path, (old_mtime, old_mtime))
+
+    img_el = lambda eid, fid, deleted=False: {
+        "id": eid, "type": "image", "fileId": fid, "x": 0, "y": 0,
+        "width": 10, "height": 10, "version": 2 if deleted else 1,
+        "versionNonce": 2 if deleted else 1, "isDeleted": deleted,
+    }
+    store.save(
+        "canvas",
+        [img_el("i1", "f1"), img_el("i2", "f2")],
+        files={
+            "f1": {"id": "f1", "assetId": only_canvas_asset, "mimeType": "image/png"},
+            "f2": {"id": "f2", "assetId": shared_asset, "mimeType": "image/png"},
+        },
+    )
+    store.save(
+        "other",
+        [img_el("i2", "f2")],
+        files={"f2": {"id": "f2", "assetId": shared_asset, "mimeType": "image/png"}},
+    )
+
+    # Delete both images from `canvas` and save.
+    store.save("canvas", [img_el("i1", "f1", deleted=True), img_el("i2", "f2", deleted=True)])
+
+    assert store.asset_path(only_canvas_asset) is None  # immediately GC'd
+    assert store.asset_path(shared_asset) is not None  # still referenced by `other`
+    assert store.asset_path(in_flight_asset) is not None  # fresh upload preserved
+    assert store.asset_path(stale_orphan) is None  # expired abandoned upload swept
+
+
+def test_rapid_identical_snapshots_do_not_collide(store):
+    store.create("ui")
+    first = store.save_snapshot("ui", TINY_PNG_BYTES, targets=["n1"], label="first")
+    second = store.save_snapshot("ui", TINY_PNG_BYTES, targets=["n2"], label="second")
+
+    assert first["id"] != second["id"]
+    assert store.snapshot_path(first["id"]) is not None
+    assert store.snapshot_path(second["id"]) is not None
+    listed = store.list_snapshots("ui")
+    assert {item["id"] for item in listed} == {first["id"], second["id"]}
+    assert {item["label"] for item in listed} == {"first", "second"}

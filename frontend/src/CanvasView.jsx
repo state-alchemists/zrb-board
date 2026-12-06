@@ -158,7 +158,7 @@ export default function CanvasView({ name, onBack, onOpen }) {
           const appState = api.getAppState();
           const files = api.getFiles();
           const sig = sceneSignature(elements, appState);
-          const { toUpload, manifest } = partitionFiles(files, uploadedCacheRef.current);
+          const { toUpload, manifest } = partitionFiles(files, uploadedCacheRef.current, elements);
 
           if (sig === lastSigRef.current && toUpload.length === 0) {
             return true;
@@ -208,6 +208,12 @@ export default function CanvasView({ name, onBack, onOpen }) {
             });
             if (!res.ok) throw new Error(`Save failed (${res.status})`);
             const saved = await res.json();
+            const persistedFileIds = new Set(Object.keys(saved.files || {}));
+            for (const fid of Object.keys(uploadedCacheRef.current)) {
+              if (!persistedFileIds.has(fid)) {
+                delete uploadedCacheRef.current[fid];
+              }
+            }
             revRef.current = saved.rev;
             setRev(saved.rev);
             lastSigRef.current = sig;
