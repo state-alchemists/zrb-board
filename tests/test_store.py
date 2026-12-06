@@ -287,3 +287,35 @@ def test_rapid_identical_snapshots_do_not_collide(store):
     listed = store.list_snapshots("ui")
     assert {item["id"] for item in listed} == {first["id"], second["id"]}
     assert {item["label"] for item in listed} == {"first", "second"}
+
+
+def test_markdown_card_diff_tracks_add_body_edit_and_removal(store):
+    b0 = store.create("notes")
+    card_v1 = {
+        "id": "md1",
+        "type": "embeddable",
+        "x": 10,
+        "y": 20,
+        "width": 400,
+        "height": 260,
+        "link": "https://zrb-board.local/markdown",
+        "customData": {"kind": "markdown", "title": "Spec", "markdown": "- [ ] Item 1"},
+        "version": 1,
+        "versionNonce": 1,
+        "isDeleted": False,
+    }
+    b1, add_changes = store.save("notes", [card_v1], rev=b0.rev)
+    assert any('+ markdown [md1] "Spec"' in c for c in add_changes)
+
+    card_v2 = {
+        **card_v1,
+        "customData": {"kind": "markdown", "title": "Spec", "markdown": "- [x] Item 1"},
+        "version": 2,
+        "versionNonce": 2,
+    }
+    b2, edit_changes = store.save("notes", [card_v2], rev=b1.rev)
+    assert any('~ edited markdown [md1] "Spec"' in c for c in edit_changes)
+
+    card_deleted = {**card_v2, "isDeleted": True, "version": 3, "versionNonce": 3}
+    _, del_changes = store.save("notes", [card_deleted], rev=b2.rev)
+    assert any('- removed markdown [md1] "Spec"' in c for c in del_changes)

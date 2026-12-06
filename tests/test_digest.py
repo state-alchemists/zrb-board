@@ -122,3 +122,36 @@ def test_build_zoom_resolves_frame_element_neighbors_and_image_paths(store):
 
     z_missing = digest.build_zoom(board, "nope")
     assert "not found" in z_missing
+
+
+def test_map_summarizes_markdown_cards_and_zoom_returns_full_markdown(store):
+    store.create("specs", title="Specs Board")
+    md_body = (
+        "## Rollout Plan\n\n"
+        "- [x] Design review\n"
+        "- [ ] Ship to prod\n\n"
+        "| Service | Owner |\n| --- | --- |\n| Auth | Core |\n\n"
+        "```mermaid\nsequenceDiagram\n  Client->>API: POST /login\n```"
+    )
+    els, _ = scene.apply_patch(
+        [],
+        [
+            {"op": "add_markdown", "id": "plan", "title": "Rollout", "markdown": md_body},
+        ],
+    )
+    board, _ = store.save("specs", els, actor="agent")
+
+    bmap = digest.build_map(board)
+    assert "1 markdown card(s)" in bmap
+    assert '[plan] markdown "Rollout"' in bmap
+    assert "table" in bmap
+    assert "mermaid" in bmap
+    assert "checklist 1/2" in bmap
+    # BoardMap stays compact and does NOT dump the full markdown body.
+    assert "Client->>API: POST /login" not in bmap
+
+    zoom = digest.build_zoom(board, "plan")
+    assert '[plan] markdown "Rollout"' in zoom
+    assert "~~~~markdown" in zoom
+    assert "Client->>API: POST /login" in zoom
+    assert "| Auth | Core |" in zoom

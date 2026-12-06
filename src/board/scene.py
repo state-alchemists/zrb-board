@@ -3,13 +3,14 @@
 Instead of asking an LLM to emit 40-field Excalidraw JSON or do pixel arithmetic by hand,
 `apply_patch` accepts concise semantic operations:
 
-  - add_frame:  create a named region/frame for zooming and grouping
-  - add_node:   create a box/ellipse/diamond/sticky/text with auto-sizing & bound text
-  - add_note:   drop a sticky note beside a target node (with an optional dashed pointer)
-  - connect:    create a bound arrow (with optional label) between two elements
-  - update:     edit text, color, shape, frame membership, or position
-  - delete:     soft-delete elements and clean up bound text/arrows
-  - layout:     layered topological auto-layout (LR or TB) for a frame or list of nodes
+  - add_frame:    create a named region/frame for zooming and grouping
+  - add_node:     create a box/ellipse/diamond/sticky/text with auto-sizing & bound text
+  - add_note:     drop a sticky note beside a target node (with an optional dashed pointer)
+  - add_markdown: create a rich Markdown card (tables, checklists, code, Mermaid diagrams)
+  - connect:      create a bound arrow (with optional label) between two elements
+  - update:       edit text, markdown, title, color, shape, frame membership, or position
+  - delete:       soft-delete elements and clean up bound text/arrows
+  - layout:       layered topological auto-layout (LR or TB) for a frame or list of nodes
 
 Every generated element conforms to Excalidraw v2 so the browser renders, drags, binds,
 and edits it natively.
@@ -50,6 +51,38 @@ LABEL_FONT_SIZE = 15
 LINE_HEIGHT = 1.25
 # FontFamily 5 is Excalifont in Excalidraw 0.18 (hand-drawn default).
 DEFAULT_FONT_FAMILY = 5
+MARKDOWN_EMBED_LINK = "https://zrb-board.local/markdown"
+
+
+def is_markdown_card(el: dict[str, Any]) -> bool:
+    """True when *el* is an Excalidraw embeddable storing a rich Markdown card."""
+    if el.get("type") != "embeddable":
+        return False
+    custom = el.get("customData")
+    return isinstance(custom, dict) and custom.get("kind") == "markdown"
+
+
+def _estimate_markdown_size(title: str, markdown: str) -> tuple[float, float]:
+    """Estimate a comfortable initial (width, height) for a Markdown card."""
+    lines = markdown.splitlines() or [""]
+    has_mermaid = "```mermaid" in markdown.lower()
+    has_table = any("|" in line and "---" in line for line in lines)
+    longest = max((len(line) for line in lines), default=20)
+    if title:
+        longest = max(longest, len(title) + 6)
+
+    width = min(640.0, max(360.0, longest * 7.6 + 56.0))
+    if has_table:
+        width = max(width, 460.0)
+    if has_mermaid:
+        width = max(width, 500.0)
+
+    mermaid_count = markdown.lower().count("```mermaid")
+    height = 84.0 + len(lines) * 23.0 + mermaid_count * 210.0
+    if has_table:
+        height += 32.0
+    height = min(560.0, max(200.0, height))
+    return round(width, 1), round(height, 1)
 
 
 class PatchError(ValueError):
@@ -642,6 +675,74 @@ class _SceneEditor:
                 }
             )
 
+    def op_add_markdown(self, op: dict[str, Any]) -> None:
+        """Create a rich Markdown card (tables, checklists, code blocks, Mermaid diagrams)."""
+        requested_id = op.get("id")
+        eid = _unique_id(requested_id, "md", self.taken)
+        if requested_id:
+            self.aliases[str(requested_id)] = eid
+
+        raw_md = op.get("markdown")
+        if raw_md is None:
+            raw_md = op.get("content") if "content" in op else op.get("text", "")
+        markdown = str(raw_md or "").strip("\n")
+        title = str(op.get("title") or "").strip()
+        if not title and not markdown:
+            raise PatchError("add_markdown requires 'markdown' (or 'title')")
+
+        frame_ref = op.get("frame")
+        frame_id = self._resolve_id(str(frame_ref)) if frame_ref else None
+        if frame_id and frame_id not in self.by_id:
+            raise PatchError(f"frame {frame_ref!r} not found")
+
+        est_w, est_h = _estimate_markdown_size(title, markdown)
+        width = round(max(180.0, float(op.get("width") or est_w)), 1)
+        height = round(max(120.0, float(op.get("height") or est_h)), 1)
+
+        color_name = str(op.get("color") or "white").strip().lower()
+        stroke, bg = _colors(color_name, default="white")
+        if color_name == "white":
+            stroke = "#ced4da"
+
+        x, y = self._place_rect(
+            width,
+            height,
+            x=op.get("x"),
+            y=op.get("y"),
+            place=op.get("place"),
+            frame_id=frame_id,
+        )
+
+        card = _base_element(
+            eid,
+            "embeddable",
+            x,
+            y,
+            width,
+            height,
+            stroke=stroke,
+            background=bg,
+            fill_style="solid",
+            stroke_width=1,
+            roughness=0,
+            roundness={"type": 3},
+            frame_id=frame_id,
+        )
+        card["link"] = MARKDOWN_EMBED_LINK
+        card["customData"] = {
+            "kind": "markdown",
+            "title": title,
+            "markdown": markdown,
+        }
+        self._add(card)
+        self._expand_frame_for(frame_id, card)
+
+        label = title or (markdown.splitlines()[0].lstrip("# ").strip() if markdown else eid)
+        short = " ".join(label.split())[:36]
+        self.summary.append(
+            f'+ markdown [{eid}] "{short}" at ({round(x)},{round(y)} {round(width)}x{round(height)})'
+        )
+
     def op_connect(self, op: dict[str, Any]) -> None:
         src_ref = op.get("from") or op.get("source")
         dst_ref = op.get("to") or op.get("target")
@@ -727,7 +828,21 @@ class _SceneEditor:
         el = self._get_active(str(ref))
         eid = str(el["id"])
 
-        if "title" in op and el.get("type") == "frame":
+        if is_markdown_card(el):
+            custom = dict(el.get("customData") or {})
+            custom["kind"] = "markdown"
+            if "title" in op and op["title"] is not None:
+                custom["title"] = str(op["title"]).strip()
+            if "markdown" in op and op["markdown"] is not None:
+                custom["markdown"] = str(op["markdown"])
+            elif "content" in op and op["content"] is not None:
+                custom["markdown"] = str(op["content"])
+            elif "text" in op and op["text"] is not None:
+                custom["markdown"] = str(op["text"])
+            el["customData"] = custom
+            if not el.get("link"):
+                el["link"] = MARKDOWN_EMBED_LINK
+        elif "title" in op and el.get("type") == "frame":
             el["name"] = str(op["title"]).strip()
 
         if "color" in op and op["color"]:
@@ -736,7 +851,7 @@ class _SceneEditor:
             if el.get("type") not in ("arrow", "line", "text", "frame"):
                 el["backgroundColor"] = bg
 
-        if "shape" in op and op["shape"]:
+        if "shape" in op and op["shape"] and not is_markdown_card(el):
             new_shape = str(op["shape"]).strip().lower()
             if new_shape in ("rectangle", "ellipse", "diamond"):
                 el["type"] = new_shape
@@ -752,7 +867,7 @@ class _SceneEditor:
                 target_frame = self._get_active(str(new_frame))
                 el["frameId"] = str(target_frame["id"])
 
-        if "text" in op and op["text"] is not None:
+        if "text" in op and op["text"] is not None and not is_markdown_card(el):
             new_text = str(op["text"]).strip()
             if el.get("type") == "frame":
                 el["name"] = new_text
@@ -970,6 +1085,7 @@ def apply_patch(
         "add_frame": editor.op_add_frame,
         "add_node": editor.op_add_node,
         "add_note": editor.op_add_note,
+        "add_markdown": editor.op_add_markdown,
         "connect": editor.op_connect,
         "update": editor.op_update,
         "delete": editor.op_delete,

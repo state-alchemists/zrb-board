@@ -185,6 +185,117 @@ export function slugifyBoardName(input) {
 /**
  * Parse the current browser path into either the board list or a specific board name.
  */
+export const MARKDOWN_EMBED_LINK = "https://zrb-board.local/markdown";
+
+/**
+ * True when an Excalidraw element represents a zrb-board rich Markdown card.
+ */
+export function isMarkdownCardElement(el) {
+  if (!el || el.type !== "embeddable") return false;
+  if (el.customData && el.customData.kind === "markdown") return true;
+  const link = typeof el.link === "string" ? el.link.trim() : "";
+  return link === MARKDOWN_EMBED_LINK || link === "zrb://markdown";
+}
+
+/**
+ * True when an embeddable link belongs to a zrb-board internal Markdown card.
+ */
+export function isMarkdownEmbedLink(link) {
+  if (typeof link !== "string") return false;
+  const trimmed = link.trim();
+  return (
+    trimmed === MARKDOWN_EMBED_LINK ||
+    trimmed.startsWith(`${MARKDOWN_EMBED_LINK}/`) ||
+    trimmed === "zrb://markdown" ||
+    trimmed.startsWith("zrb://markdown/")
+  );
+}
+
+/**
+ * Build a fresh Excalidraw embeddable element representing a rich Markdown card.
+ */
+export function createMarkdownCardElement({
+  id,
+  x = 120,
+  y = 120,
+  width = 460,
+  height = 320,
+  title = "Notes",
+  markdown = "## Heading\n\n- [ ] First item\n- [ ] Second item\n\n| Column | Value |\n| --- | --- |\n| Example | Ready |",
+} = {}) {
+  const safeId = id || `md_${Math.random().toString(36).slice(2, 10)}`;
+  const seed = Math.floor(Math.random() * 2_000_000_000);
+  const nonce = Math.floor(Math.random() * 2_000_000_000);
+  return {
+    id: safeId,
+    type: "embeddable",
+    x: Math.round(x),
+    y: Math.round(y),
+    width: Math.round(width),
+    height: Math.round(height),
+    angle: 0,
+    strokeColor: "#ced4da",
+    backgroundColor: "#ffffff",
+    fillStyle: "solid",
+    strokeWidth: 1,
+    strokeStyle: "solid",
+    roughness: 0,
+    opacity: 100,
+    groupIds: [],
+    frameId: null,
+    roundness: { type: 3 },
+    seed,
+    version: 1,
+    versionNonce: nonce,
+    isDeleted: false,
+    boundElements: [],
+    updated: Date.now(),
+    link: MARKDOWN_EMBED_LINK,
+    locked: false,
+    customData: {
+      kind: "markdown",
+      title,
+      markdown,
+    },
+  };
+}
+
+/**
+ * Toggle the Nth GFM task-list checkbox (`- [ ]` <-> `- [x]`) in *markdown*,
+ * skipping lines inside fenced code blocks.
+ */
+export function toggleMarkdownCheckbox(markdown, targetIndex) {
+  if (typeof markdown !== "string" || targetIndex < 0) return markdown;
+  const lines = markdown.split("\n");
+  let fence = null;
+  let seen = 0;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const fenceMatch = line.match(/^\s*(`{3,}|~{3,})/);
+    if (fenceMatch) {
+      const marker = fenceMatch[1][0];
+      if (!fence) {
+        fence = marker;
+      } else if (fence === marker) {
+        fence = null;
+      }
+      continue;
+    }
+    if (fence) continue;
+
+    const taskMatch = line.match(/^(\s*(?:[-*+]|\d+\.)\s+\[)([ xX])(\].*)$/);
+    if (!taskMatch) continue;
+    if (seen === targetIndex) {
+      const nextMark = taskMatch[2] === " " ? "x" : " ";
+      lines[i] = `${taskMatch[1]}${nextMark}${taskMatch[3]}`;
+      return lines.join("\n");
+    }
+    seen += 1;
+  }
+  return markdown;
+}
+
 export function parseRoute(pathname) {
   const match = String(pathname || "").match(/^\/[bd]\/([^/]+)\/?$/);
   if (match) {

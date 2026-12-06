@@ -73,6 +73,9 @@ zrb-board stop      # stops that pid cleanly
 
 - **Infinite canvas:** pan, zoom in/out, group areas into **Frames** (`F`), draw rectangles,
   diamonds, ellipses, bound arrows, stickies, and freehand sketches.
+- **Rich Markdown cards (`+ MD`):** embed editable Markdown cards directly on the canvas with
+  GFM tables, interactive clickable checklists (`- [ ]` / `- [x]`), syntax-formatted code blocks,
+  and live ` ```mermaid ` diagrams — draggable, resizable, and connectable with Excalidraw arrows.
 - **Paste images (`Cmd+V` / drag-and-drop):** pasted images are automatically uploaded to
   `~/.zrb/board/assets/<hash>.<ext>` so scene files stay small and diffable. You can draw
   arrows, circles, and sticky notes directly over pasted screenshots.
@@ -100,7 +103,7 @@ Seven auto-approved tools in `src/board/tools.py`:
 | `BoardMap` | token-efficient macro map (frames, BlurryShapes, edges, clustered sketches, recent change deltas) |
 | `BoardZoom` | focused view of a frame, element id(s) + neighbors, or `x,y,w,h` region — full text, bounds, and local image/snapshot paths |
 | `BoardCreate` | create a new empty canvas board (409 if name exists) |
-| `BoardPatch` | incremental semantic edits (`add_frame`, `add_node`, `add_note`, `connect`, `update`, `delete`, `layout`) with relative placement (`right_of:`, `below:`, `inside:`) and auto-sizing |
+| `BoardPatch` | incremental semantic edits (`add_frame`, `add_node`, `add_note`, `add_markdown`, `connect`, `update`, `delete`, `layout`) with relative placement (`right_of:`, `below:`, `inside:`) and auto-sizing |
 | `BoardSnapshot` | list exact local PNG paths for composited snapshots and pasted images |
 | `BoardRetireMarks` | retire handled nudge marks by `id` or timestamp watermark |
 

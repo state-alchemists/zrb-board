@@ -221,8 +221,25 @@ def reconcile_elements(
     return result
 
 
+def _is_markdown_card(el: dict[str, Any]) -> bool:
+    if el.get("type") != "embeddable":
+        return False
+    custom = el.get("customData")
+    return isinstance(custom, dict) and custom.get("kind") == "markdown"
+
+
 def _text_of(el: dict[str, Any], by_id: dict[str, dict[str, Any]]) -> str:
-    """Human-readable label of an element (including bound text or frame name)."""
+    """Human-readable label of an element (including bound text, markdown card title, or frame name)."""
+    if _is_markdown_card(el):
+        custom = el.get("customData") or {}
+        title = str(custom.get("title") or "").strip()
+        if title:
+            return title
+        for line in str(custom.get("markdown") or "").splitlines():
+            clean = line.strip().lstrip("#").strip()
+            if clean:
+                return clean
+        return ""
     if el.get("type") == "frame":
         return str(el.get("name") or "").strip()
     if el.get("type") == "text":
@@ -268,6 +285,8 @@ def diff_elements(
             if etype == "image":
                 w, h = round(el.get("width", 0)), round(el.get("height", 0))
                 changes.append(f"+ pasted image [{eid}] {w}x{h}")
+            elif _is_markdown_card(el):
+                changes.append(f"+ markdown [{eid}]{quoted}")
             elif etype == "arrow":
                 src = (el.get("startBinding") or {}).get("elementId", "?")
                 dst = (el.get("endBinding") or {}).get("elementId", "?")
@@ -281,7 +300,13 @@ def diff_elements(
 
         old_label = _short(_text_of(prev, old_active))
         new_label = _short(_text_of(el, new_active))
-        if new_label != old_label:
+        if _is_markdown_card(el):
+            old_md = str((prev.get("customData") or {}).get("markdown") or "")
+            new_md = str((el.get("customData") or {}).get("markdown") or "")
+            if new_label != old_label or new_md != old_md:
+                quoted = f' "{new_label}"' if new_label else ""
+                changes.append(f"~ edited markdown [{eid}]{quoted}")
+        elif new_label != old_label:
             changes.append(f'~ edited [{eid}] "{new_label}"')
 
         dx = abs(float(el.get("x", 0)) - float(prev.get("x", 0)))
@@ -304,7 +329,8 @@ def diff_elements(
             continue
         label = _short(_text_of(prev, old_active))
         quoted = f' "{label}"' if label else ""
-        changes.append(f"- removed {etype} [{eid}]{quoted}")
+        kind = "markdown" if _is_markdown_card(prev) else etype
+        changes.append(f"- removed {kind} [{eid}]{quoted}")
 
     if added_strokes:
         changes.append(f"+ drew {added_strokes} freehand stroke(s)")

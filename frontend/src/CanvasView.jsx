@@ -1,6 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Excalidraw, exportToBlob } from "@excalidraw/excalidraw";
 import {
+  Excalidraw,
+  exportToBlob,
+  viewportCoordsToSceneCoords,
+} from "@excalidraw/excalidraw";
+import MarkdownCard from "./MarkdownCard.jsx";
+import {
+  createMarkdownCardElement,
+  isMarkdownCardElement,
+  isMarkdownEmbedLink,
   partitionFiles,
   reconcileElements,
   sceneSignature,
@@ -55,6 +63,7 @@ export default function CanvasView({ name, onBack, onOpen }) {
   const [saveState, setSaveState] = useState("saved"); // saved | saving | error
   const [loadError, setLoadError] = useState("");
   const [toast, setToast] = useState("");
+  const [editingCardId, setEditingCardId] = useState(null);
 
   // Ask Tara popover state
   const [nudgeOpen, setNudgeOpen] = useState(false);
@@ -405,6 +414,94 @@ export default function CanvasView({ name, onBack, onOpen }) {
     }
   }
 
+  const clearEditingCard = useCallback((id) => {
+    setEditingCardId((cur) => (cur === id ? null : cur));
+  }, []);
+
+  const handleUpdateMarkdownCard = useCallback((elementId, patch) => {
+    const api = apiRef.current;
+    if (!api) return;
+    const current = api.getSceneElementsIncludingDeleted();
+    let changed = false;
+    const next = current.map((el) => {
+      if (!el || el.id !== elementId) return el;
+      changed = true;
+      return {
+        ...el,
+        version: Number(el.version || 0) + 1,
+        versionNonce: Math.floor(Math.random() * 2_000_000_000),
+        updated: Date.now(),
+        customData: {
+          ...(el.customData || {}),
+          kind: "markdown",
+          title: patch.title ?? el.customData?.title ?? "",
+          markdown: patch.markdown ?? el.customData?.markdown ?? "",
+        },
+      };
+    });
+    if (!changed) return;
+    api.updateScene({ elements: next });
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => {
+      flushSave();
+    }, 300);
+  }, [flushSave]);
+
+  const handleAddMarkdownCard = useCallback(() => {
+    const api = apiRef.current;
+    if (!api) return;
+    const appState = api.getAppState();
+    const width = 460;
+    const height = 320;
+    const center = viewportCoordsToSceneCoords(
+      {
+        clientX: (appState.offsetLeft || 0) + (appState.width || 960) / 2,
+        clientY: (appState.offsetTop || 0) + (appState.height || 640) / 2,
+      },
+      appState,
+    );
+    const card = createMarkdownCardElement({
+      x: center.x - width / 2,
+      y: center.y - height / 2,
+      width,
+      height,
+    });
+    const existing = api.getSceneElementsIncludingDeleted();
+    api.updateScene({
+      elements: [...existing, card],
+      appState: {
+        selectedElementIds: { [card.id]: true },
+        activeEmbeddable: { element: card, state: "active" },
+      },
+    });
+    setEditingCardId(card.id);
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => {
+      flushSave();
+    }, 300);
+  }, [flushSave]);
+
+  const validateEmbeddable = useCallback(
+    (link) => (isMarkdownEmbedLink(link) ? true : undefined),
+    [],
+  );
+
+  const renderEmbeddable = useCallback(
+    (element, appState) => {
+      if (!isMarkdownCardElement(element)) return null;
+      return (
+        <MarkdownCard
+          element={element}
+          theme={appState?.theme || "light"}
+          startEditing={editingCardId === element.id}
+          onClearStartEditing={clearEditingCard}
+          onUpdate={handleUpdateMarkdownCard}
+        />
+      );
+    },
+    [editingCardId, clearEditingCard, handleUpdateMarkdownCard],
+  );
+
   if (loadError) {
     return (
       <div className="list-shell">
@@ -431,6 +528,8 @@ export default function CanvasView({ name, onBack, onOpen }) {
         }}
         initialData={initialData}
         onChange={handleChange}
+        validateEmbeddable={validateEmbeddable}
+        renderEmbeddable={renderEmbeddable}
         renderTopRightUI={() => (
           <div className="topbar-actions">
             <button
@@ -472,6 +571,14 @@ export default function CanvasView({ name, onBack, onOpen }) {
               }
               aria-label={saveState}
             />
+            <button
+              type="button"
+              className="topbar-btn"
+              onClick={handleAddMarkdownCard}
+              title="Insert a rich Markdown card (tables, checklists, code, Mermaid)"
+            >
+              + MD
+            </button>
             <button
               type="button"
               className="topbar-btn topbar-btn--primary"
