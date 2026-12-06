@@ -38,7 +38,7 @@ Your boards live in `~/.zrb/board`, never in this checkout:
 ```
 ~/.zrb/board/boards/<name>.excalidraw     standard Excalidraw scene JSON (no inline base64)
 ~/.zrb/board/assets/<sha256>.<ext>        pasted images, content-addressed
-~/.zrb/board/.board/inbox.md              nudges queued via "Ask Tara"
+~/.zrb/board/.board/inbox.md              nudges queued via "Nudge"
 ~/.zrb/board/.board/events/<name>.jsonl   compact change log for token-efficient deltas
 ~/.zrb/board/.board/snapshots/<id>.png    composited PNG crops exported on nudge
 ```
@@ -55,6 +55,8 @@ Every setting is `$ZRB_BOARD_<NAME>` (with `ZRB` read from `_ZRB_ENV_PREFIX`):
 | `ZRB_BOARD_META` | `<home>/.board` | inbox, claim ledger, change logs, and snapshots |
 | `ZRB_BOARD_HOST` | `127.0.0.1` | bind address (loopback desk, no auth) |
 | `ZRB_BOARD_PORT` | `8765` | port |
+| `ZRB_BOARD_AGENT_NAME` | `agent` | display & author name for the agent (also falls back to `BOARD_AUTHOR`) |
+| `ZRB_BOARD_USER_NAME` | `user` | author name recorded for browser edits |
 | `ZRB_BOARD_NUDGE` | unset — off | `1` lets a canvas nudge start a chat turn automatically |
 | `ZRB_BOARD_NUDGE_EVERY` | `15` | seconds between trigger checks |
 | `ZRB_BOARD_NUDGE_SETTLE` | `30` | seconds of quiet before a nudge starts a turn |
@@ -74,12 +76,12 @@ zrb-board stop      # stops that pid cleanly
 - **Paste images (`Cmd+V` / drag-and-drop):** pasted images are automatically uploaded to
   `~/.zrb/board/assets/<hash>.<ext>` so scene files stay small and diffable. You can draw
   arrows, circles, and sticky notes directly over pasted screenshots.
-- **Live sync:** when Tara patches the board, new nodes, stickies, and arrows appear live
+- **Live sync:** when the agent patches the board, new nodes, stickies, and arrows appear live
   on your open canvas via Server-Sent Events (`/api/boards/{name}/stream`) without losing
   your zoom/pan or concurrent edits.
-- **Ask Tara (`✦ Ask Tara` or `Cmd+Shift+Enter`):** select elements (or a frame) and send a
+- **Nudge (`✦ Nudge` or `Cmd+Shift+Enter`):** select elements (or a frame) and send a
   nudge with an optional message. When your selection includes pasted images or freehand
-  sketches, **Attach composited PNG snapshot** is automatically checked so Tara receives a
+  sketches, **Attach composited PNG snapshot** is automatically checked so the agent receives a
   crisp cropped image with your drawings overlaid.
 
 ## The agent's tools

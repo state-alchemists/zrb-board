@@ -49,6 +49,8 @@ export default function CanvasView({ name, onBack, onOpen }) {
   const [initialData, setInitialData] = useState(null);
   const [title, setTitle] = useState(name);
   const [allBoards, setAllBoards] = useState([]);
+  const [agentName, setAgentName] = useState("agent");
+  const [userName, setUserName] = useState("user");
   const [rev, setRev] = useState("");
   const [saveState, setSaveState] = useState("saved"); // saved | saving | error
   const [loadError, setLoadError] = useState("");
@@ -91,9 +93,10 @@ export default function CanvasView({ name, onBack, onOpen }) {
 
     async function load() {
       try {
-        const [boardRes, listRes] = await Promise.all([
+        const [boardRes, listRes, cfgRes] = await Promise.all([
           fetch(`/api/boards/${encodeURIComponent(name)}`),
           fetch("/api/boards"),
+          fetch("/api/config"),
         ]);
         if (!boardRes.ok) {
           throw new Error(
@@ -104,6 +107,7 @@ export default function CanvasView({ name, onBack, onOpen }) {
         }
         const data = await boardRes.json();
         const listData = listRes.ok ? await listRes.json() : { boards: [] };
+        const cfgData = cfgRes.ok ? await cfgRes.json() : {};
         const { hydrated, cache } = await hydrateFiles(data.files);
 
         if (cancelled) return;
@@ -113,6 +117,8 @@ export default function CanvasView({ name, onBack, onOpen }) {
         setRev(data.rev || "");
         setTitle(data.title || name);
         setAllBoards(listData.boards || []);
+        if (cfgData.agentName) setAgentName(cfgData.agentName);
+        if (cfgData.userName) setUserName(cfgData.userName);
         setInitialData({
           elements: data.elements || [],
           appState: {
@@ -191,7 +197,7 @@ export default function CanvasView({ name, onBack, onOpen }) {
           },
           files: manifest,
           rev: revRef.current || null,
-          actor: "go",
+          actor: userName,
           merge: true,
         }),
       });
@@ -211,9 +217,9 @@ export default function CanvasView({ name, onBack, onOpen }) {
         flushSave();
       }
     }
-  }, [name, showToast]);
+  }, [name, userName, showToast]);
 
-  // Live SSE sync: pull updates whenever Tara (or another tab) patches the board.
+  // Live SSE sync: pull updates whenever the agent (or another tab) patches the board.
   useEffect(() => {
     if (!initialData) return;
     const es = new EventSource(`/api/boards/${encodeURIComponent(name)}/stream`);
@@ -249,7 +255,7 @@ export default function CanvasView({ name, onBack, onOpen }) {
         lastSigRef.current = elementsSignature(merged);
         api.updateScene({ elements: merged });
 
-        if (msg.actor && msg.actor !== "go") {
+        if (msg.actor && msg.actor !== userName) {
           const count = Array.isArray(msg.changes) ? msg.changes.length : 0;
           showToast(
             `${msg.actor} updated the board${count ? ` (${count} change${count === 1 ? "" : "s"})` : ""}`,
@@ -261,7 +267,7 @@ export default function CanvasView({ name, onBack, onOpen }) {
     });
 
     return () => es.close();
-  }, [name, initialData, showToast]);
+  }, [name, userName, initialData, showToast]);
 
   const handleChange = useCallback(
     (elements, _appState, files) => {
@@ -358,10 +364,11 @@ export default function CanvasView({ name, onBack, onOpen }) {
 
       setNudgeMsg("");
       setNudgeOpen(false);
+      const who = agentName === "agent" ? "agent" : agentName;
       showToast(
         snapshotPath
-          ? "Nudged Tara with visual snapshot!"
-          : "Nudged Tara on this board!",
+          ? `Nudged ${who} with visual snapshot!`
+          : `Nudged ${who} on this board!`,
       );
     } catch (err) {
       showToast(err.message);
@@ -385,6 +392,9 @@ export default function CanvasView({ name, onBack, onOpen }) {
     return <div className="loading-screen">Loading board "{name}"…</div>;
   }
 
+  const nudgeLabel = agentName === "agent" ? "Nudge" : `Ask ${agentName}`;
+  const nudgeTitle = agentName === "agent" ? "Nudge agent" : `Nudge ${agentName}`;
+
   return (
     <div className="canvas-root">
       <Excalidraw
@@ -397,11 +407,12 @@ export default function CanvasView({ name, onBack, onOpen }) {
           <div className="topbar-actions">
             <button
               type="button"
-              className="topbar-btn"
+              className="topbar-btn topbar-btn--icon"
               onClick={onBack}
               title="All boards"
+              aria-label="All boards"
             >
-              ← Boards
+              ←
             </button>
             <select
               className="board-select"
@@ -423,24 +434,23 @@ export default function CanvasView({ name, onBack, onOpen }) {
               )}
             </select>
             <span
-              className={`save-pill save-pill--${saveState}`}
-              title={`Revision ${rev}`}
-            >
-              {saveState === "saving"
-                ? "saving…"
-                : saveState === "error"
-                  ? "save error"
-                  : rev
-                    ? `rev ${rev.slice(0, 7)}`
-                    : "saved"}
-            </span>
+              className={`save-dot save-dot--${saveState}`}
+              title={
+                saveState === "saving"
+                  ? "Saving…"
+                  : saveState === "error"
+                    ? "Save failed — will retry on next edit"
+                    : `Saved (rev ${rev || "—"})`
+              }
+              aria-label={saveState}
+            />
             <button
               type="button"
               className="topbar-btn topbar-btn--primary"
               onClick={openNudgePopover}
-              title="Nudge Tara about your selection or board (Cmd+Shift+Enter)"
+              title={`${nudgeTitle} about your selection or board (Cmd+Shift+Enter)`}
             >
-              ✦ Ask Tara
+              ✦ {nudgeLabel}
             </button>
           </div>
         )}
@@ -454,7 +464,7 @@ export default function CanvasView({ name, onBack, onOpen }) {
             onSubmit={submitNudge}
           >
             <div className="nudge-header">
-              <strong>Nudge Tara</strong>
+              <strong>{nudgeTitle}</strong>
               <span className="nudge-scope">
                 {nudgeScope.scope === "selection"
                   ? `${nudgeScope.selectedCount} selected element${nudgeScope.selectedCount === 1 ? "" : "s"}`

@@ -433,7 +433,7 @@ class Store:
         files: dict[str, dict[str, Any]] | None = None,
         rev: str | None = None,
         title: str | None = None,
-        actor: str = "go",
+        actor: str = "user",
         merge: bool = True,
     ) -> tuple[Board, list[str]]:
         with self._lock:

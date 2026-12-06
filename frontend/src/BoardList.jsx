@@ -19,6 +19,7 @@ function formatTime(iso) {
 export default function BoardList({ onOpen }) {
   const [boards, setBoards] = useState([]);
   const [inboxCount, setInboxCount] = useState(0);
+  const [agentName, setAgentName] = useState("agent");
   const [title, setTitle] = useState("");
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
@@ -26,9 +27,10 @@ export default function BoardList({ onOpen }) {
 
   async function refresh() {
     try {
-      const [boardsRes, inboxRes] = await Promise.all([
+      const [boardsRes, inboxRes, cfgRes] = await Promise.all([
         fetch("/api/boards"),
         fetch("/api/inbox"),
+        fetch("/api/config"),
       ]);
       if (!boardsRes.ok) throw new Error(`HTTP ${boardsRes.status}`);
       const data = await boardsRes.json();
@@ -36,6 +38,10 @@ export default function BoardList({ onOpen }) {
       if (inboxRes.ok) {
         const text = await inboxRes.text();
         setInboxCount(text.split("\n").filter((l) => l.trim()).length);
+      }
+      if (cfgRes.ok) {
+        const cfg = await cfgRes.json();
+        if (cfg.agentName) setAgentName(cfg.agentName);
       }
       setError("");
     } catch (err) {
@@ -88,13 +94,15 @@ export default function BoardList({ onOpen }) {
     }
   }
 
+  const agentDisplay = agentName === "agent" ? "your agent" : agentName;
+
   return (
     <div className="list-shell">
       <header className="list-header">
         <div>
           <h1 className="list-title">zrb-board</h1>
           <p className="list-subtitle">
-            Infinite spatial canvas for you &amp; Tara — zoom, diagram, paste images, sketch, and nudge.
+            Infinite spatial canvas for you &amp; {agentDisplay} — zoom, diagram, paste images, sketch, and nudge.
           </p>
         </div>
         {inboxCount > 0 && (
@@ -125,7 +133,7 @@ export default function BoardList({ onOpen }) {
       ) : boards.length === 0 ? (
         <div className="empty-state">
           <p>No boards yet.</p>
-          <p className="muted">Create one above or let Tara create one with <code>BoardCreate</code>.</p>
+          <p className="muted">Create one above or let {agentDisplay} create one with <code>BoardCreate</code>.</p>
         </div>
       ) : (
         <div className="board-grid">

@@ -23,7 +23,7 @@ def _default_url() -> str:
 
 BOARD_URL = (os.environ.get("BOARD_URL") or _default_url()).rstrip("/")
 REQUEST_TIMEOUT = 15
-BOARD_AUTHOR = os.environ.get("BOARD_AUTHOR", "tara")
+BOARD_AUTHOR = os.environ.get("BOARD_AUTHOR") or config.agent_name()
 
 
 class BoardConflict(RuntimeError):

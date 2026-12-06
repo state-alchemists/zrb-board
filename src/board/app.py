@@ -56,14 +56,14 @@ class SaveBoardBody(BaseModel):
     files: dict[str, dict[str, Any]] = Field(default_factory=dict)
     rev: str | None = None
     title: str | None = None
-    actor: str = "go"
+    actor: str = "user"
     merge: bool = True
 
 
 class PatchBoardBody(BaseModel):
     ops: list[dict[str, Any]]
     rev: str = ""
-    actor: str = "tara"
+    actor: str = "agent"
 
 
 class AssetUploadBody(BaseModel):
@@ -194,6 +194,13 @@ def _register_routes(app: FastAPI, store: Store) -> None:
     @app.get("/d/{name}", include_in_schema=False)
     def board_page(name: str) -> FileResponse:
         return _spa_index()
+
+    @app.get("/api/config")
+    def board_config() -> dict[str, str]:
+        return {
+            "agentName": config.agent_name(),
+            "userName": config.user_name(),
+        }
 
     @app.get("/api/boards")
     def list_boards() -> dict[str, Any]:

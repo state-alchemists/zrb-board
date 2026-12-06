@@ -1,7 +1,12 @@
 from conftest import TINY_PNG_BYTES, TINY_PNG_DATA_URL
 
 
-def test_board_crud_and_patch_flow(client):
+def test_board_crud_and_patch_flow(client, monkeypatch):
+    monkeypatch.setenv("ZRB_BOARD_AGENT_NAME", "Atlas")
+    cfg = client.get("/api/config").json()
+    assert cfg["agentName"] == "Atlas"
+    assert cfg["userName"] == "user"
+
     assert client.get("/api/boards").json() == {"boards": []}
 
     created = client.post("/api/boards", json={"name": "arch", "title": "Architecture"})

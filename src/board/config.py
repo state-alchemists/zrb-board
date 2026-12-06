@@ -36,6 +36,8 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 DEFAULT_NUDGE_EVERY = 15.0
 DEFAULT_NUDGE_SETTLE = 30.0
+DEFAULT_AGENT_NAME = "agent"
+DEFAULT_USER_NAME = "user"
 
 
 def env_name(setting: str, prefix: str | None = None) -> str:
@@ -89,6 +91,20 @@ def host() -> str:
 
 def port() -> int:
     return int(env_get("PORT", str(DEFAULT_PORT)))
+
+
+def agent_name() -> str:
+    """Display/author name for the agent (`ZRB_BOARD_AGENT_NAME` or `BOARD_AUTHOR`, default 'agent')."""
+    return (
+        env_get("AGENT_NAME").strip()
+        or os.getenv("BOARD_AUTHOR", "").strip()
+        or DEFAULT_AGENT_NAME
+    )
+
+
+def user_name() -> str:
+    """Display/author name for the human (`ZRB_BOARD_USER_NAME`, default 'user')."""
+    return env_get("USER_NAME").strip() or DEFAULT_USER_NAME
 
 
 def nudge_enabled() -> bool:
