@@ -112,3 +112,53 @@ def test_invalid_patch_raises_clear_error():
         apply_patch([], [{"op": "fly_to_moon"}])
     with pytest.raises(PatchError):
         apply_patch([], [{"op": "connect", "from": "missing", "to": "also_missing"}])
+    with pytest.raises(PatchError):
+        apply_patch([], [{"op": "add_markdown"}])
+
+
+def test_add_update_and_connect_markdown_card():
+    elements, summary = apply_patch(
+        [],
+        [
+            {"op": "add_frame", "id": "f1", "title": "Specs"},
+            {"op": "add_node", "id": "api", "text": "API Gateway", "frame": "f1"},
+            {
+                "op": "add_markdown",
+                "id": "latency",
+                "title": "Latency SLA",
+                "markdown": "| Route | P99 |\n|---|---:|\n| /login | 45ms |\n\n```mermaid\ngraph LR\n  A-->B\n```",
+                "frame": "f1",
+                "place": "right_of:api",
+            },
+            {"op": "connect", "id": "link1", "from": "api", "to": "latency", "label": "metrics"},
+        ],
+    )
+    active = _by_id(elements)
+    card = active["latency"]
+    assert card["type"] == "embeddable"
+    assert card["link"] == "https://zrb-board.local/markdown"
+    assert card["customData"]["kind"] == "markdown"
+    assert card["customData"]["title"] == "Latency SLA"
+    assert "| /login | 45ms |" in card["customData"]["markdown"]
+    assert card["width"] >= 500  # auto-sized wider for mermaid + table
+    assert card["x"] > active["api"]["x"]
+    assert card["frameId"] == "f1"
+    assert any(b["id"] == "link1" and b["type"] == "arrow" for b in card["boundElements"])
+    assert any("markdown [latency]" in line for line in summary)
+
+    # Updating a markdown card updates customData without creating floating bound text.
+    elements, _ = apply_patch(
+        elements,
+        [
+            {
+                "op": "update",
+                "id": "latency",
+                "title": "Updated SLA",
+                "markdown": "- [x] Verified\n- [ ] Rollout",
+            }
+        ],
+    )
+    updated = _by_id(elements)["latency"]
+    assert updated["customData"]["title"] == "Updated SLA"
+    assert updated["customData"]["markdown"] == "- [x] Verified\n- [ ] Rollout"
+    assert not any(b.get("type") == "text" for b in updated["boundElements"])

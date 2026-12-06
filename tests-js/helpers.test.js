@@ -3,13 +3,17 @@ import test from 'node:test';
 
 import {
   appStateSignature,
+  createMarkdownCardElement,
   elementsSignature,
+  isMarkdownCardElement,
+  isMarkdownEmbedLink,
   parseRoute,
   partitionFiles,
   reconcileElements,
   sceneSignature,
   selectionContext,
   slugifyBoardName,
+  toggleMarkdownCheckbox,
 } from '../frontend/src/helpers.js';
 
 test('elementsSignature ignores viewport and tracks version changes', () => {
@@ -99,4 +103,29 @@ test('parseRoute recognizes /b/<name>, /d/<name>, and board list', () => {
   assert.deepEqual(parseRoute('/'), { view: 'list', name: null });
   assert.deepEqual(parseRoute('/b/auth-flow'), { view: 'board', name: 'auth-flow' });
   assert.deepEqual(parseRoute('/d/legacy%20name'), { view: 'board', name: 'legacy name' });
+});
+
+test('markdown card helpers create, detect, and toggle GFM checkboxes cleanly', () => {
+  const card = createMarkdownCardElement({ id: 'md_1', title: 'Checklist', markdown: '- [ ] A\n- [x] B' });
+  assert.equal(isMarkdownCardElement(card), true);
+  assert.equal(isMarkdownEmbedLink(card.link), true);
+  assert.equal(isMarkdownEmbedLink('https://example.com'), false);
+  assert.equal(isMarkdownCardElement({ type: 'rectangle' }), false);
+
+  const sample = [
+    '# Tasks',
+    '- [ ] First',
+    '```markdown',
+    '- [ ] Inside code fence (must not toggle)',
+    '```',
+    '- [x] Second',
+  ].join('\n');
+
+  const toggled0 = toggleMarkdownCheckbox(sample, 0);
+  assert.ok(toggled0.includes('- [x] First'));
+  assert.ok(toggled0.includes('- [ ] Inside code fence'));
+
+  const toggled1 = toggleMarkdownCheckbox(sample, 1);
+  assert.ok(toggled1.includes('- [ ] First'));
+  assert.ok(toggled1.includes('- [ ] Second'));
 });

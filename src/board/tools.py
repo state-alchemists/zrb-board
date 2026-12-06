@@ -187,13 +187,20 @@ def BoardPatch(
          "text": "API Gateway", "color": "blue|green|yellow|red|purple|orange|teal|gray",
          "frame": "f1", "place": "right_of:n0|below:n0|left_of:n0|above:n0|inside:f1|auto"}
       - {"op": "add_note", "target": "n1", "text": "Question or comment", "color": "yellow"}
+      - {"op": "add_markdown", "id": "spec", "title": "API Latency",
+         "markdown": "| Endpoint | P99 |\\n|---|---|\\n| /login | 45ms |",
+         "frame": "f1", "place": "right_of:n1|below:n1|auto", "color": "white|blue|yellow|..."}
+         (Renders rich GFM tables, interactive checklists, code blocks, and ```mermaid diagrams)
       - {"op": "connect", "from": "n1", "to": "n2", "label": "JWT", "style": "solid|dashed|dotted"}
-      - {"op": "update", "id": "n1", "text": "...", "color": "...", "place": "...", "frame": "..."}
+      - {"op": "update", "id": "n1", "text": "...", "markdown": "...", "title": "...",
+         "color": "...", "place": "...", "frame": "..."}
       - {"op": "delete", "ids": ["n1", "e1"]}
       - {"op": "layout", "frame": "f1", "direction": "LR|TB"}
 
-    You can assign readable short `id`s inside `add_node` / `add_frame` and immediately
-    reference them in `connect` or `place` within the same `ops` list.
+    You can assign readable short `id`s inside `add_node` / `add_frame` / `add_markdown` and
+    immediately reference them in `connect` or `place` within the same `ops` list. Use
+    `add_markdown` for tables, specs, checklists, code snippets, or Mermaid diagrams, and
+    `add_node` + `connect` for interactive box-and-arrow diagrams.
 
     Args:
       name: Board name.

@@ -12,6 +12,7 @@ Two tiered views mirror how a person zooms in and out:
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any, Callable
 
@@ -19,6 +20,55 @@ from board.store import Board
 
 NEARBY_PADDING = 64.0
 SKETCH_CLUSTER_GAP = 80.0
+_CHECKBOX_DONE_RE = re.compile(r"^\s*[-*+]\s+\[[xX]\]", re.MULTILINE)
+_CHECKBOX_OPEN_RE = re.compile(r"^\s*[-*+]\s+\[ \]", re.MULTILINE)
+_TABLE_SEP_RE = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*\|", re.MULTILINE)
+
+
+def _is_markdown_card(el: dict[str, Any]) -> bool:
+    if el.get("type") != "embeddable":
+        return False
+    custom = el.get("customData")
+    return isinstance(custom, dict) and custom.get("kind") == "markdown"
+
+
+def _markdown_title(el: dict[str, Any]) -> str:
+    custom = el.get("customData") or {}
+    title = str(custom.get("title") or "").strip()
+    if title:
+        return title
+    md = str(custom.get("markdown") or "")
+    for line in md.splitlines():
+        clean = line.strip().lstrip("#").strip()
+        if clean:
+            return clean
+    return ""
+
+
+def _markdown_summary(md: str) -> str:
+    """Compact feature descriptor for BoardMap (tables, mermaid, checklists, lines)."""
+    tags: list[str] = []
+    if _TABLE_SEP_RE.search(md):
+        tags.append("table")
+    if "```mermaid" in md.lower():
+        tags.append("mermaid")
+    done = len(_CHECKBOX_DONE_RE.findall(md))
+    todo = len(_CHECKBOX_OPEN_RE.findall(md))
+    if done + todo > 0:
+        tags.append(f"checklist {done}/{done + todo}")
+    non_mermaid_fences = md.count("```") // 2 - md.lower().count("```mermaid")
+    if non_mermaid_fences > 0:
+        tags.append("code")
+    line_count = len([ln for ln in md.splitlines() if ln.strip()])
+    tags.append(f"{line_count} line(s)")
+    return ", ".join(tags)
+
+
+def _markdown_fence(md: str) -> str:
+    fence = "~~~~"
+    while fence in md:
+        fence += "~"
+    return fence
 
 
 def _bbox(el: dict[str, Any]) -> tuple[float, float, float, float]:
@@ -54,6 +104,8 @@ def _fmt_box(box: tuple[float, float, float, float]) -> str:
 
 
 def _label_of(el: dict[str, Any], by_id: dict[str, dict[str, Any]]) -> str:
+    if _is_markdown_card(el):
+        return _markdown_title(el)
     etype = el.get("type")
     if etype == "frame":
         return str(el.get("name") or "").strip()
@@ -75,6 +127,8 @@ def _short(text: str, limit: int = 64) -> str:
 
 
 def _shape_kind(el: dict[str, Any]) -> str:
+    if _is_markdown_card(el):
+        return "markdown"
     etype = str(el.get("type", "shape"))
     custom = el.get("customData") or {}
     if custom.get("role") == "sticky":
@@ -83,6 +137,8 @@ def _shape_kind(el: dict[str, Any]) -> str:
         return "sticky"
     if etype == "rectangle":
         return "rect"
+    if etype == "embeddable":
+        return "embed"
     return etype
 
 
@@ -208,6 +264,19 @@ def _format_node_line(
         overlay_note = f", overlaid: {', '.join(overlaid)}" if overlaid else ""
         return f"- [{eid}] image {_fmt_box(box)} [asset: {asset_id}{overlay_note}]"
 
+    if kind == "markdown":
+        custom = el.get("customData") or {}
+        title = _short(_markdown_title(el), 64)
+        md = str(custom.get("markdown") or "")
+        quoted = f' "{title}"' if title else ""
+        if not full:
+            return f"- [{eid}] markdown{quoted} {_fmt_box(box)} [{_markdown_summary(md)}]"
+        if not md.strip():
+            return f"- [{eid}] markdown{quoted} {_fmt_box(box)} (empty)"
+        fence = _markdown_fence(md)
+        body = "\n    ".join(md.splitlines())
+        return f"- [{eid}] markdown{quoted} {_fmt_box(box)}:\n    {fence}markdown\n    {body}\n    {fence}"
+
     raw_label = _label_of(el, by_id)
     label = raw_label if full else _short(raw_label, 64)
     if full and "\n" in label:
@@ -230,6 +299,7 @@ def build_map(
     arrows = [e for e in active if e.get("type") in ("arrow", "line")]
     strokes = [e for e in active if e.get("type") == "freedraw"]
     images = [e for e in active if e.get("type") == "image"]
+    markdown_cards = [e for e in active if _is_markdown_card(e)]
     nodes = [
         e
         for e in active
@@ -238,10 +308,16 @@ def build_map(
     ]
 
     sketches = _cluster_sketches(strokes, nodes)
-    counts = (
-        f"{len(nodes) - len(images)} shape(s), {len(arrows)} arrow(s), "
-        f"{len(frames)} frame(s), {len(images)} image(s), {len(strokes)} sketch stroke(s)"
-    )
+    shape_count = len(nodes) - len(images) - len(markdown_cards)
+    count_parts = [
+        f"{shape_count} shape(s)",
+        f"{len(arrows)} arrow(s)",
+        f"{len(frames)} frame(s)",
+    ]
+    if markdown_cards:
+        count_parts.append(f"{len(markdown_cards)} markdown card(s)")
+    count_parts.extend([f"{len(images)} image(s)", f"{len(strokes)} sketch stroke(s)"])
+    counts = ", ".join(count_parts)
 
     lines: list[str] = [
         f"# {board.title} (board: {board.name})",
