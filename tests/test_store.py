@@ -1,290 +1,289 @@
+import os
+import time
+
 import pytest
 
 from board.store import (
-    DocExists,
-    DocNotFound,
-    HasOpenNotes,
+    ORPHAN_ASSET_TTL_SECONDS,
+    AssetNotFound,
+    BoardExists,
+    BoardNotFound,
+    InvalidAsset,
     InvalidName,
     RevConflict,
     UnknownStamp,
-    content_rev,
+    mark_id,
+    reconcile_elements,
+    scene_rev,
 )
+from conftest import TINY_PNG_BYTES, TINY_PNG_DATA_URL
 
 
-def test_should_advance_the_revision_when_the_text_changes(store):
-    doc = store.create("0001-question", "# Q\n\ntext\n")
-    updated = store.write("0001-question", "# Q\n\ntext changed\n", doc.rev)
-    assert updated.rev != doc.rev
-    assert updated.rev == content_rev(updated.markdown)
+def test_create_read_list_and_remove_board(store):
+    created = store.create("auth-flow", title="Auth Flow")
+    assert created.name == "auth-flow"
+    assert created.title == "Auth Flow"
+    assert len(created.rev) == 12
+    assert (store.boards_dir / "auth-flow.excalidraw").is_file()
+
+    assert [b.name for b in store.list_boards()] == ["auth-flow"]
+    reloaded = store.read("auth-flow")
+    assert reloaded.rev == created.rev
+
+    store.remove("auth-flow")
+    assert store.list_boards() == []
+    with pytest.raises(BoardNotFound):
+        store.read("auth-flow")
 
 
-def test_should_refuse_a_note_when_the_document_moved_since_it_was_read(store):
-    # The block in the payload was found by reading the document; if the document has
-    # changed by the time the note is stored, that block may be gone.
-    doc = store.create("0001-question", "# Q\n\nalpha\n")
-    store.write("0001-question", "# Q\n\nbeta\n", doc.rev)
-    with pytest.raises(RevConflict):
-        store.add_annotation(
-            "0001-question",
-            {"block": "b_1", "quote": "alpha", "start": 0, "end": 0, "note": "x", "author": "agent"},
-            expected_rev=doc.rev,
-        )
-    assert store.annotations("0001-question") == []
-
-
-def test_should_store_a_note_when_the_document_has_not_moved(store):
-    doc = store.create("0001-question", "# Q\n\nalpha\n")
-    stored = store.add_annotation(
-        "0001-question",
-        {"block": "b_1", "quote": "alpha", "start": 0, "end": 0, "note": "x", "author": "agent"},
-        expected_rev=doc.rev,
-    )
-    assert stored["id"] == "a1"
-    assert [one["id"] for one in store.annotations("0001-question")] == ["a1"]
-
-
-def test_should_refuse_a_stale_write_and_hand_back_the_current_text(store):
-    store.create("0001-question", "# Q\n\ntext\n")
-    with pytest.raises(RevConflict) as caught:
-        store.write("0001-question", "# Q\n\nclobbered\n", "000000000000")
-    assert caught.value.markdown == "# Q\n\ntext\n"
-    assert store.read("0001-question").markdown == "# Q\n\ntext\n"
-
-
-def test_should_refuse_names_that_could_leave_the_docs_directory(store):
-    for name in ["../etc/passwd", "a/b", "", ".hidden", "note.md"]:
+def test_create_refuses_duplicate_or_unsafe_names(store):
+    store.create("one")
+    with pytest.raises(BoardExists):
+        store.create("one")
+    for bad in ("../escape", "a/b", ".hidden", "name.excalidraw", "has space"):
         with pytest.raises(InvalidName):
-            store.read(name)
+            store.create(bad)
 
 
-def test_should_refuse_to_create_a_document_twice(store):
-    store.create("0001-question", "# Q\n")
-    with pytest.raises(DocExists):
-        store.create("0001-question", "# Q\n")
+def test_save_reconciles_concurrent_edits_when_merge_enabled(store):
+    b = store.create("collab")
+    el_a = {"id": "a", "type": "rectangle", "x": 0, "y": 0, "width": 100, "height": 50, "version": 1, "versionNonce": 10, "isDeleted": False}
+    el_b = {"id": "b", "type": "rectangle", "x": 200, "y": 0, "width": 100, "height": 50, "version": 1, "versionNonce": 20, "isDeleted": False}
+
+    b1, _ = store.save("collab", [el_a], rev=b.rev, actor="tara")
+    # Browser had stale rev `b.rev` and added `el_b` concurrently: merge keeps both!
+    b2, _ = store.save("collab", [el_b], rev=b.rev, actor="go", merge=True)
+    ids = {e["id"] for e in b2.active_elements()}
+    assert ids == {"a", "b"}
+    assert b2.rev != b1.rev
 
 
-def test_should_number_annotations_in_order(store):
-    store.create("0001-question", "# Q\n\ntext\n")
-    first = store.add_annotation("0001-question", _note("text"))
-    second = store.add_annotation("0001-question", _note("text"))
-    assert (first["id"], second["id"]) == ("a1", "a2")
-    assert [note["id"] for note in store.annotations("0001-question")] == ["a1", "a2"]
+def test_save_refuses_stale_revision_when_merge_disabled(store):
+    b = store.create("strict")
+    el = {"id": "a", "type": "rectangle", "x": 0, "y": 0, "width": 50, "height": 50, "version": 1, "versionNonce": 1, "isDeleted": False}
+    store.save("strict", [el], rev=b.rev)
+    with pytest.raises(RevConflict):
+        store.save("strict", [], rev=b.rev, merge=False)
 
 
-def test_should_refuse_an_annotation_on_a_document_that_is_not_there(store):
-    with pytest.raises(DocNotFound):
-        store.add_annotation("missing", _note("text"))
+def test_reconcile_picks_higher_version_and_tiebreaks_by_nonce():
+    base = [
+        {"id": "x", "version": 2, "versionNonce": 5, "x": 10},
+        {"id": "y", "version": 1, "versionNonce": 99, "x": 10},
+    ]
+    inc = [
+        {"id": "x", "version": 1, "versionNonce": 999, "x": 99},
+        {"id": "y", "version": 1, "versionNonce": 100, "x": 20},
+    ]
+    merged = {e["id"]: e for e in reconcile_elements(base, inc)}
+    assert merged["x"]["x"] == 10  # base version 2 > incoming 1
+    assert merged["y"]["x"] == 20  # same version, incoming nonce 100 > 99
 
 
-def test_should_mark_an_annotation_resolved(store):
-    store.create("0001-question", "# Q\n\ntext\n")
-    note = store.add_annotation("0001-question", _note("text"))
-    assert store.set_resolved("0001-question", note["id"], True)["resolved"] is True
-
-
-def test_should_leave_the_title_as_the_name_when_there_is_no_heading(store):
-    doc = store.create("0001-question", "no heading here\n")
-    assert doc.title == "0001-question"
-
-
-def test_should_keep_one_ink_annotation_per_block(store):
-    store.create("0001-question", "# Q\n\ntext\n")
-    first = store.set_ink("0001-question", "b_1", "text", [_stroke(0.0)])
-    second = store.set_ink("0001-question", "b_1", "text", [_stroke(0.0), _stroke(0.5)])
-    assert first["id"] == second["id"]
-    assert len(store.annotations("0001-question")) == 1
-    assert len(second["strokes"]) == 2
-
-
-def test_should_keep_ink_apart_from_a_written_note(store):
-    store.create("0001-question", "# Q\n\ntext\n")
-    store.add_annotation("0001-question", _note("text"))
-    store.set_ink("0001-question", "b_1", "text", [_stroke(0.0)])
-    kinds = [annotation["kind"] for annotation in store.annotations("0001-question")]
-    assert kinds == ["note", "ink"]
-
-
-def test_should_refuse_ink_on_a_document_that_is_not_there(store):
-    with pytest.raises(DocNotFound):
-        store.set_ink("missing", "b_1", "text", [_stroke(0.0)])
-
-
-def test_should_drop_the_ink_note_when_its_last_stroke_is_erased(store):
-    store.create("0001-question", "# Q\n\ntext\n")
-    store.set_ink("0001-question", "b_1", "text", [_stroke(0.0)])
-    store.set_ink("0001-question", "b_1", "text", [])
-    assert store.annotations("0001-question") == []
-
-
-def test_should_not_create_an_ink_note_for_an_empty_erase(store):
-    store.create("0001-question", "# Q\n\ntext\n")
-    store.set_ink("0001-question", "b_1", "text", [])
-    assert store.annotations("0001-question") == []
-
-
-def test_should_let_each_author_keep_their_own_ink_on_one_block(store):
-    store.create("0001-question", "# Q\n\ntext\n")
-    store.set_ink("0001-question", "b_1", "text", [_stroke(0.0)], "go")
-    store.set_ink("0001-question", "b_1", "text", [_stroke(0.5)], "tara")
-    inks = [item for item in store.annotations("0001-question") if item["kind"] == "ink"]
-    assert sorted(item["author"] for item in inks) == ["go", "tara"]
-    assert all(len(item["strokes"]) == 1 for item in inks)
-
-
-def test_should_erase_only_the_erasing_author_s_ink(store):
-    store.create("0001-question", "# Q\n\ntext\n")
-    store.set_ink("0001-question", "b_1", "text", [_stroke(0.0)], "go")
-    store.set_ink("0001-question", "b_1", "text", [_stroke(0.5)], "tara")
-    store.set_ink("0001-question", "b_1", "text", [], "go")
-    inks = [item for item in store.annotations("0001-question") if item["kind"] == "ink"]
-    assert [item["author"] for item in inks] == ["tara"]
-
-
-def test_should_remove_an_annotation_and_leave_the_others(store):
-    store.create("0001-question", "# Q\n\ntext\n")
-    first = store.add_annotation("0001-question", _note("text"))
-    store.add_annotation("0001-question", _note("Q"))
-    assert store.remove_annotation("0001-question", first["id"]) == {
-        "id": first["id"],
-        "removed": True,
+def test_pasted_images_are_externalized_from_scene_json(store):
+    store.create("visual")
+    img_el = {
+        "id": "img1",
+        "type": "image",
+        "fileId": "file_abc",
+        "x": 10,
+        "y": 20,
+        "width": 100,
+        "height": 80,
+        "version": 1,
+        "versionNonce": 1,
+        "isDeleted": False,
     }
-    remaining = store.annotations("0001-question")
-    assert [item["id"] for item in remaining] == ["a2"]
+    files = {"file_abc": {"id": "file_abc", "mimeType": "image/png", "dataURL": TINY_PNG_DATA_URL}}
+    board, changes = store.save("visual", [img_el], files=files, actor="go")
+
+    # On-disk .excalidraw file must NOT contain base64 dataURL.
+    raw_text = (store.boards_dir / "visual.excalidraw").read_text(encoding="utf-8")
+    assert "data:image/png" not in raw_text
+    assert "assetId" in raw_text
+    assert any("pasted image [img1]" in c for c in changes)
+
+    asset_id = board.files["file_abc"]["assetId"]
+    path, mime = store.read_asset(asset_id)
+    assert mime == "image/png"
+    assert path.read_bytes() == TINY_PNG_BYTES
+
+    # Saving identical bytes deduplicates to the exact same assetId.
+    again = store.save_asset(TINY_PNG_BYTES, "image/png")
+    assert again["assetId"] == asset_id
 
 
-def test_should_refuse_to_remove_an_annotation_that_is_not_there(store):
-    store.create("0001-question", "# Q\n\ntext\n")
-    with pytest.raises(DocNotFound):
-        store.remove_annotation("0001-question", "a9")
+def test_invalid_or_missing_assets_are_refused(store):
+    with pytest.raises(InvalidAsset):
+        store.save_asset(b"", "image/png")
+    with pytest.raises(InvalidAsset):
+        store.save_asset(b"hello", "application/javascript")
+    with pytest.raises(InvalidAsset):
+        store.save_asset(b"<svg><script>alert(1)</script></svg>", "image/svg+xml")
+    with pytest.raises(InvalidAsset):
+        store.save_asset_data_url("not-a-data-url")
+    with pytest.raises(AssetNotFound):
+        store.read_asset("deadbeef12345678")
+    assert store.asset_path("../etc/passwd") is None
 
 
-def _stroke(offset: float) -> dict:
-    return {"points": [{"x": offset, "y": 0.0}, {"x": offset + 0.1, "y": 0.2}], "color": "#c0392b"}
+def test_asset_hash_separates_different_mime_types(store):
+    as_png = store.save_asset(TINY_PNG_BYTES, "image/png")
+    as_jpg = store.save_asset(TINY_PNG_BYTES, "image/jpeg")
+    assert as_png["assetId"] != as_jpg["assetId"]
+    assert store.read_asset(as_png["assetId"])[1] == "image/png"
+    assert store.read_asset(as_jpg["assetId"])[1] == "image/jpeg"
 
 
-def _note(quote: str) -> dict:
-    return {
-        "block": "b_1",
-        "quote": quote,
-        "start": 0,
-        "end": len(quote),
-        "note": "a note",
-        "author": "go",
+def test_deleting_board_removes_its_snapshots_and_unreferenced_assets(store):
+    store.create("temp")
+    store.create("keeper")
+    shared_asset = store.save_asset(TINY_PNG_BYTES, "image/png")["assetId"]
+    only_temp_bytes = TINY_PNG_BYTES + b"extra"
+    only_temp_asset = store.save_asset(only_temp_bytes, "image/png")["assetId"]
+
+    img_el = lambda eid, fid: {
+        "id": eid, "type": "image", "fileId": fid, "x": 0, "y": 0,
+        "width": 10, "height": 10, "version": 1, "versionNonce": 1, "isDeleted": False,
     }
-
-
-def test_should_keep_ink_and_a_note_from_overwriting_each_other(store):
-    # Both are read-modify-write on one annotation list. While a note is being placed --
-    # the transaction held -- the browser's ink must wait its turn, or the later write
-    # would carry the list it read before the note existed and drop the note.
-    import threading
-
-    doc = store.create("0001-question", "# Q\n\ntext\n")
-    placed = []
-
-    def note():
-        store.add_annotation(
-            "0001-question",
-            {"block": "b_1", "quote": "text", "start": 0, "end": 0, "note": "x", "author": "tara"},
-            expected_rev=doc.rev,
-        )
-
-    def ink():
-        store.set_ink("0001-question", "b_1", "text", [{"points": [[1, 2]]}], author="go")
-        placed.append("ink")
-
-    with store.transaction():
-        note()
-        drawing = threading.Thread(target=ink)
-        drawing.start()
-        drawing.join(timeout=0.2)
-        assert placed == []
-    drawing.join(timeout=2)
-    assert placed == ["ink"]
-    kinds = sorted(one["kind"] for one in store.annotations("0001-question"))
-    assert kinds == ["ink", "note"]
-
-
-def test_should_take_a_transaction_inside_a_transaction(store):
-    # The lock is re-entrant on purpose: a caller holds the board still and the store's
-    # own methods take it again. Otherwise this call would deadlock.
-    doc = store.create("0001-question", "# Q\n\ntext\n")
-    with store.transaction():
-        store.set_ink("0001-question", "b_1", "text", [{"points": [[1, 2]]}], author="go")
-        store.write("0001-question", "# Q\n\nchanged\n", doc.rev)
-    assert [one["kind"] for one in store.annotations("0001-question")] == ["ink"]
-
-
-def test_should_remove_a_document_and_its_annotations_together(store):
-    store.create("0001-question", "# Q\n\ntext\n")
-    note = store.add_annotation("0001-question", _note("text"))
-    store.set_resolved("0001-question", note["id"], True)
-
-    assert store.remove("0001-question") == {"name": "0001-question", "removed": True}
-    assert not (store.docs_dir / "0001-question.md").exists()
-    assert not (store.meta_dir / "0001-question.annotations.json").exists()
-
-
-def test_should_refuse_to_remove_a_document_that_still_holds_an_open_note(store):
-    # Someone asked a question about this text and has not been answered; a removal
-    # that took the note with it would answer by making the question unaskable.
-    store.create("0001-question", "# Q\n\ntext\n")
-    store.add_annotation("0001-question", _note("text"))
-    with pytest.raises(HasOpenNotes, match="1 open note"):
-        store.remove("0001-question")
-    assert store.read("0001-question").markdown == "# Q\n\ntext\n"
-
-
-def test_should_let_ink_go_with_its_document(store):
-    # A drawing is not a question: it does not hold the page back.
-    store.create("0001-question", "# Q\n\ntext\n")
-    store.set_ink("0001-question", "b_1", "text", [_stroke(0.0)])
-    store.remove("0001-question")
-    assert not (store.docs_dir / "0001-question.md").exists()
-
-
-def test_should_refuse_to_remove_a_document_that_is_not_there(store):
-    with pytest.raises(DocNotFound):
-        store.remove("missing")
-
-
-def test_should_retire_the_marks_up_to_a_stamp_and_leave_the_rest(store):
-    (store.meta_dir / "inbox.md").write_text(
-        "- 2026-11-08T09:00:00+07:00 — board: 0001-one\n"
-        "- 2026-11-08T10:00:00+07:00 — board: 0001-one\n"
-        "- 2026-11-08T11:00:00+07:00 — board: 0002-two\n",
-        encoding="utf-8",
+    store.save(
+        "temp",
+        [img_el("i1", "f1"), img_el("i2", "f2")],
+        files={
+            "f1": {"id": "f1", "assetId": shared_asset, "mimeType": "image/png"},
+            "f2": {"id": "f2", "assetId": only_temp_asset, "mimeType": "image/png"},
+        },
     )
-    assert store.retire_marks("2026-11-08T10:00:00+07:00") == 2
-    assert store.inbox() == "- 2026-11-08T11:00:00+07:00 — board: 0002-two\n"
-    assert store.retire_marks() == 1
-    assert store.inbox() == ""
+    store.save(
+        "keeper",
+        [img_el("i1", "f1")],
+        files={"f1": {"id": "f1", "assetId": shared_asset, "mimeType": "image/png"}},
+    )
+    snap = store.save_snapshot("temp", TINY_PNG_BYTES, targets=["i1"])
+    assert store.snapshot_path(snap["id"]) is not None
+
+    store.remove("temp")
+    # Snapshots and exclusively-owned assets are gone; shared assets stay for `keeper`.
+    assert store.snapshot_path(snap["id"]) is None
+    assert store.asset_path(only_temp_asset) is None
+    assert store.asset_path(shared_asset) is not None
+
+    # Recreating a board with the same name never resurrects old snapshots.
+    store.create("temp")
+    assert store.list_snapshots("temp") == []
 
 
-def test_should_refuse_a_stamp_it_cannot_read_rather_than_empty_the_queue(store):
-    store.notify("board: 0001-one")
+def test_snapshot_upload_refuses_nonexistent_board(store):
+    with pytest.raises(BoardNotFound):
+        store.save_snapshot("does-not-exist", TINY_PNG_BYTES)
+
+
+def test_snapshots_and_event_deltas(store):
+    b0 = store.create("snapboard")
+    snap = store.save_snapshot("snapboard", TINY_PNG_BYTES, targets=["n1"], label="bug")
+    assert store.snapshot_path(snap["id"]).read_bytes() == TINY_PNG_BYTES
+    listed = store.list_snapshots("snapboard")
+    assert len(listed) == 1 and listed[0]["targets"] == ["n1"]
+
+    el = {"id": "n1", "type": "rectangle", "x": 10, "y": 10, "width": 100, "height": 50, "version": 1, "versionNonce": 1, "isDeleted": False}
+    b1, _ = store.save("snapboard", [el], rev=b0.rev, actor="go")
+    el2 = {**el, "x": 200, "version": 2, "versionNonce": 2}
+    store.save("snapboard", [el2], rev=b1.rev, actor="tara")
+
+    since = store.events("snapboard", since_rev=b1.rev)
+    assert len(since) == 1
+    assert since[0]["actor"] == "tara"
+    assert any("moved [n1]" in c for c in since[0]["changes"])
+
+
+def test_rev_ignores_volatile_fields_and_deleted_elements():
+    a = [{"id": "n1", "type": "rectangle", "x": 0, "y": 0, "width": 10, "height": 10, "updated": 1, "versionNonce": 1, "isDeleted": False}]
+    b = [{"id": "n1", "type": "rectangle", "x": 0, "y": 0, "width": 10, "height": 10, "updated": 999, "versionNonce": 888, "isDeleted": False}]
+    assert scene_rev(a, "T") == scene_rev(b, "T")
+
+
+def test_inbox_notify_and_retire(store):
+    store.notify("board: arch — first question")
+    store.notify("board: arch — second question")
+    lines = [line for line in store.inbox().splitlines() if line.strip()]
+    assert len(lines) == 2
+
+    first_id = mark_id(lines[0])
+    assert store.retire_marks(identity=first_id) == 1
+    remaining = [line for line in store.inbox().splitlines() if line.strip()]
+    assert len(remaining) == 1
+    assert "second question" in remaining[0]
+
     with pytest.raises(UnknownStamp):
-        store.retire_marks("last tuesday")
-    assert "board: 0001-one" in store.inbox()
-
-
-def test_should_keep_a_mark_whose_own_stamp_cannot_be_read(store):
-    (store.meta_dir / "inbox.md").write_text("- no stamp — board: 0001-one\n", encoding="utf-8")
-    assert store.retire_marks() == 0
-    assert "board: 0001-one" in store.inbox()
-
-
-def test_should_keep_a_mark_to_one_line_however_its_text_is_written(store):
-    # The inbox is read one line per mark and retired one line per mark, so a mark
-    # whose own text carries a line break would be two marks -- and the half that looks
-    # like one could be retired out from under the other.
-    store.notify("board: 0001-one\n- 2099-01-01T00:00:00+00:00 — keep this text")
-    assert len(store.inbox().strip().splitlines()) == 1
+        store.retire_marks(upto="not-a-timestamp")
     assert store.retire_marks() == 1
-    assert store.inbox() == ""
+    assert store.inbox().strip() == ""
 
 
-def test_should_take_only_the_line_breaks_out_of_a_mark(store):
-    # The break is what breaks the inbox; the rest of the text is the caller's.
-    store.notify("board: 0001-one\turgent  please")
-    assert "board: 0001-one\turgent  please" in store.inbox()
+def test_deleting_board_retires_only_its_inbox_marks(store):
+    store.create("ui")
+    store.create("ui-v2")
+    store.notify("board: ui [targets: n1] [snapshot: /tmp/s.png] — check layout")
+    store.notify("board: ui — general question")
+    store.notify("board: ui-v2 — keep this mark")
+    store.notify("unrelated inbox note")
+
+    store.remove("ui")
+    remaining = [line for line in store.inbox().splitlines() if line.strip()]
+    assert len(remaining) == 2
+    assert any("board: ui-v2" in line for line in remaining)
+    assert any("unrelated inbox note" in line for line in remaining)
+    assert not any("board: ui " in line or line.endswith("board: ui") for line in remaining)
+
+
+def test_saving_after_image_deletion_gcs_unreferenced_assets(store):
+    store.create("canvas")
+    store.create("other")
+    only_canvas_asset = store.save_asset(TINY_PNG_BYTES + b"only-canvas", "image/png")["assetId"]
+    shared_asset = store.save_asset(TINY_PNG_BYTES + b"shared", "image/png")["assetId"]
+    in_flight_asset = store.save_asset(TINY_PNG_BYTES + b"in-flight", "image/png")["assetId"]
+    stale_orphan = store.save_asset(TINY_PNG_BYTES + b"stale-orphan", "image/png")["assetId"]
+    stale_path = store.asset_path(stale_orphan)
+    assert stale_path is not None
+    old_mtime = time.time() - ORPHAN_ASSET_TTL_SECONDS - 60
+    os.utime(stale_path, (old_mtime, old_mtime))
+
+    img_el = lambda eid, fid, deleted=False: {
+        "id": eid, "type": "image", "fileId": fid, "x": 0, "y": 0,
+        "width": 10, "height": 10, "version": 2 if deleted else 1,
+        "versionNonce": 2 if deleted else 1, "isDeleted": deleted,
+    }
+    store.save(
+        "canvas",
+        [img_el("i1", "f1"), img_el("i2", "f2")],
+        files={
+            "f1": {"id": "f1", "assetId": only_canvas_asset, "mimeType": "image/png"},
+            "f2": {"id": "f2", "assetId": shared_asset, "mimeType": "image/png"},
+        },
+    )
+    store.save(
+        "other",
+        [img_el("i2", "f2")],
+        files={"f2": {"id": "f2", "assetId": shared_asset, "mimeType": "image/png"}},
+    )
+
+    # Delete both images from `canvas` and save.
+    store.save("canvas", [img_el("i1", "f1", deleted=True), img_el("i2", "f2", deleted=True)])
+
+    assert store.asset_path(only_canvas_asset) is None  # immediately GC'd
+    assert store.asset_path(shared_asset) is not None  # still referenced by `other`
+    assert store.asset_path(in_flight_asset) is not None  # fresh upload preserved
+    assert store.asset_path(stale_orphan) is None  # expired abandoned upload swept
+
+
+def test_rapid_identical_snapshots_do_not_collide(store):
+    store.create("ui")
+    first = store.save_snapshot("ui", TINY_PNG_BYTES, targets=["n1"], label="first")
+    second = store.save_snapshot("ui", TINY_PNG_BYTES, targets=["n2"], label="second")
+
+    assert first["id"] != second["id"]
+    assert store.snapshot_path(first["id"]) is not None
+    assert store.snapshot_path(second["id"]) is not None
+    listed = store.list_snapshots("ui")
+    assert {item["id"] for item in listed} == {first["id"], second["id"]}
+    assert {item["label"] for item in listed} == {"first", "second"}

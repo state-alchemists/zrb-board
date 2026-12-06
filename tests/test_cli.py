@@ -42,7 +42,8 @@ def test_should_refuse_an_argument_it_does_not_know(monkeypatch, capsys, served)
     assert served == []
 
 
-def test_should_serve_when_given_no_argument(monkeypatch, served):
+def test_should_serve_when_given_no_argument(monkeypatch, served, tmp_path):
+    monkeypatch.setenv("ZRB_BOARD_HOME", str(tmp_path))
     _run(monkeypatch)
     assert len(served) == 1
 

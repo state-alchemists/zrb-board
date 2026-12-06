@@ -1,74 +1,451 @@
-"""A text view of a document with its annotations inline — what the agent reads.
+"""Token-efficient spatial digests for an LLM reading an Excalidraw board.
 
-The browser can place a margin note against a paragraph. Text cannot, so the digest puts
-each note on the line where the block it belongs to starts, and lists anything it could
-not place under its own heading rather than guessing.
+Two tiered views mirror how a person zooms in and out:
 
-Which block a note belongs to is `anchors.resolve`'s answer, the same one the page uses,
-so the text and the browser never disagree about where a note sits. The block's source
-line comes from the renderer (`render.Block.line`), which is why the document is rendered
-here: words the page shows and a line the file holds have to come from one parse.
+  - `build_map`:  macro overview — frames, BlurryShape lines (id, type, short label,
+                  integer bounds), edges, spatially clustered freehand sketches, and
+                  recent change deltas. Typically 50-80x smaller than raw Excalidraw JSON.
+  - `build_zoom`: focused inspection of one frame, element (plus its neighborhood),
+                  list of ids, or bounding box `x,y,w,h` — full untruncated text,
+                  geometry, bindings, and local file paths for pasted images / snapshots.
 """
 
 from __future__ import annotations
 
-from board import anchors, render
-from board.store import Doc
+from pathlib import Path
+from typing import Any, Callable
 
-RESOLVED_MARK = " · resolved"
+from board.store import Board
 
-
-def build_digest(doc: Doc, annotations: list[dict]) -> str:
-    blocks = render.render(doc.markdown).blocks
-    lines = doc.markdown.splitlines()
-    placed, unplaced = _place(annotations, blocks)
-    header = [
-        f"# {doc.title}",
-        f"rev {doc.rev} · updated {doc.updated.isoformat(timespec='minutes')}"
-        f" · {len(annotations)} annotation(s)",
-        f"source: docs/{doc.name}.md",
-        "",
-    ]
-    body = _interleave(lines, placed)
-    tail = ["", "## unplaced annotations", *unplaced] if unplaced else []
-    return "\n".join([*header, *body, *tail]).rstrip() + "\n"
+NEARBY_PADDING = 64.0
+SKETCH_CLUSTER_GAP = 80.0
 
 
-def format_note(annotation: dict) -> str:
-    mark = RESOLVED_MARK if annotation.get("resolved") else ""
-    note = " ".join(annotation.get("note", "").split())
-    strokes = len(annotation.get("strokes") or [])
-    if strokes and not note:
-        note = f"✎ {strokes} stroke(s), no note"
-    elif strokes:
-        note = f"✎ {strokes} · {note}"
-    return (
-        f"⟦{annotation['id']} · {annotation['author']}{mark}"
-        f" · block {annotation['block']} — {note}⟧"
+def _bbox(el: dict[str, Any]) -> tuple[float, float, float, float]:
+    x = float(el.get("x", 0))
+    y = float(el.get("y", 0))
+    points = el.get("points")
+    if isinstance(points, list) and points:
+        xs = [x + float(p[0]) for p in points if isinstance(p, (list, tuple)) and len(p) >= 2]
+        ys = [y + float(p[1]) for p in points if isinstance(p, (list, tuple)) and len(p) >= 2]
+        if xs and ys:
+            return min(xs), min(ys), max(xs), max(ys)
+    w = float(el.get("width", 0))
+    h = float(el.get("height", 0))
+    return min(x, x + w), min(y, y + h), max(x, x + w), max(y, y + h)
+
+
+def _intersects(
+    a: tuple[float, float, float, float],
+    b: tuple[float, float, float, float],
+    pad: float = 0.0,
+) -> bool:
+    return not (
+        a[2] + pad < b[0]
+        or b[2] + pad < a[0]
+        or a[3] + pad < b[1]
+        or b[3] + pad < a[1]
     )
 
 
-def _interleave(lines: list[str], placed: dict[int, list[str]]) -> list[str]:
-    body: list[str] = []
-    for index, line in enumerate(lines):
-        body.append(line)
-        for marker in placed.get(index, []):
-            body.extend(["", marker])
-    return body
+def _fmt_box(box: tuple[float, float, float, float]) -> str:
+    x1, y1, x2, y2 = box
+    return f"({round(x1)},{round(y1)} {round(x2 - x1)}x{round(y2 - y1)})"
 
 
-def _place(
-    annotations: list[dict], blocks: list[render.Block]
-) -> tuple[dict[int, list[str]], list[str]]:
-    """Where each note goes: the line its block starts on, or the lost-and-found."""
-    line_of = {block.id: block.line for block in blocks}
-    placed: dict[int, list[str]] = {}
-    unplaced: list[str] = []
-    for annotation in annotations:
-        match = anchors.resolve(annotation, blocks)
-        index = line_of.get(match[0]) if match else None
-        if index is None:
-            unplaced.append(format_note(annotation))
+def _label_of(el: dict[str, Any], by_id: dict[str, dict[str, Any]]) -> str:
+    etype = el.get("type")
+    if etype == "frame":
+        return str(el.get("name") or "").strip()
+    if etype == "text":
+        return str(el.get("text") or "").strip()
+    for bound in el.get("boundElements") or []:
+        if bound.get("type") == "text":
+            child = by_id.get(str(bound.get("id", "")))
+            if child and not child.get("isDeleted"):
+                return str(child.get("text") or "").strip()
+    return ""
+
+
+def _short(text: str, limit: int = 64) -> str:
+    flat = " ".join(text.split())
+    if len(flat) <= limit:
+        return flat
+    return flat[: limit - 1] + "…"
+
+
+def _shape_kind(el: dict[str, Any]) -> str:
+    etype = str(el.get("type", "shape"))
+    custom = el.get("customData") or {}
+    if custom.get("role") == "sticky":
+        return "sticky"
+    if etype == "rectangle" and str(el.get("backgroundColor", "")).lower() in ("#fff3bf", "#ffec99", "#ffe066"):
+        return "sticky"
+    if etype == "rectangle":
+        return "rect"
+    return etype
+
+
+def _cluster_sketches(
+    strokes: list[dict[str, Any]],
+    shapes: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Group spatially close freedraw strokes into compact clusters."""
+    if not strokes:
+        return []
+    boxes = [_bbox(s) for s in strokes]
+    visited = [False] * len(strokes)
+    clusters: list[dict[str, Any]] = []
+
+    for i in range(len(strokes)):
+        if visited[i]:
             continue
-        placed.setdefault(index, []).append(format_note(annotation))
-    return placed, unplaced
+        stack = [i]
+        visited[i] = True
+        members: list[int] = []
+        while stack:
+            cur = stack.pop()
+            members.append(cur)
+            for j in range(len(strokes)):
+                if not visited[j] and _intersects(boxes[cur], boxes[j], pad=SKETCH_CLUSTER_GAP):
+                    visited[j] = True
+                    stack.append(j)
+        cbox = (
+            min(boxes[m][0] for m in members),
+            min(boxes[m][1] for m in members),
+            max(boxes[m][2] for m in members),
+            max(boxes[m][3] for m in members),
+        )
+        near_ids = [
+            str(sh["id"])
+            for sh in shapes
+            if _intersects(cbox, _bbox(sh), pad=NEARBY_PADDING)
+        ]
+        clusters.append(
+            {
+                "id": f"sketch_{len(clusters) + 1}",
+                "count": len(members),
+                "ids": [str(strokes[m]["id"]) for m in members],
+                "box": cbox,
+                "near": near_ids[:8],
+            }
+        )
+    return clusters
+
+
+def _nearest_shape(
+    point: tuple[float, float], shapes: list[dict[str, Any]], max_dist: float = 64.0
+) -> str | None:
+    px, py = point
+    best_id: str | None = None
+    best_d = max_dist
+    for sh in shapes:
+        x1, y1, x2, y2 = _bbox(sh)
+        dx = max(x1 - px, 0.0, px - x2)
+        dy = max(y1 - py, 0.0, py - y2)
+        d = (dx * dx + dy * dy) ** 0.5
+        if d <= best_d:
+            best_d = d
+            best_id = str(sh["id"])
+    return best_id
+
+
+def _format_connection(
+    arrow: dict[str, Any],
+    by_id: dict[str, dict[str, Any]],
+    shapes: list[dict[str, Any]],
+) -> str:
+    eid = str(arrow["id"])
+    label = _short(_label_of(arrow, by_id), 40)
+    src = (arrow.get("startBinding") or {}).get("elementId")
+    dst = (arrow.get("endBinding") or {}).get("elementId")
+    approx = False
+    points = arrow.get("points") or []
+    ax, ay = float(arrow.get("x", 0)), float(arrow.get("y", 0))
+    if not src and points:
+        src = _nearest_shape((ax + float(points[0][0]), ay + float(points[0][1])), shapes)
+        if src:
+            approx = True
+    if not dst and len(points) >= 2:
+        dst = _nearest_shape((ax + float(points[-1][0]), ay + float(points[-1][1])), shapes)
+        if dst:
+            approx = True
+
+    src_str = f"[{src}]" if src else f"({round(ax)},{round(ay)})"
+    if dst:
+        dst_str = f"[{dst}]"
+    elif len(points) >= 2:
+        dst_str = f"({round(ax + float(points[-1][0]))},{round(ay + float(points[-1][1]))})"
+    else:
+        dst_str = "(?)"
+
+    if approx:
+        mid = f'~"{label}"~>' if label else "~~>"
+    else:
+        mid = f'--"{label}"-->' if label else "-->"
+    return f"- [{eid}] {src_str} {mid} {dst_str}"
+
+
+def _format_node_line(
+    el: dict[str, Any],
+    by_id: dict[str, dict[str, Any]],
+    files: dict[str, dict[str, Any]],
+    sketch_clusters: list[dict[str, Any]],
+    *,
+    full: bool = False,
+) -> str:
+    eid = str(el["id"])
+    kind = _shape_kind(el)
+    box = _bbox(el)
+    if kind == "image":
+        file_id = str(el.get("fileId") or "")
+        asset_id = (files.get(file_id) or {}).get("assetId", file_id or "?")
+        overlaid = [
+            f"{c['count']} stroke(s)"
+            for c in sketch_clusters
+            if eid in c["near"]
+        ]
+        overlay_note = f", overlaid: {', '.join(overlaid)}" if overlaid else ""
+        return f"- [{eid}] image {_fmt_box(box)} [asset: {asset_id}{overlay_note}]"
+
+    raw_label = _label_of(el, by_id)
+    label = raw_label if full else _short(raw_label, 64)
+    if full and "\n" in label:
+        indented = "\n    ".join(label.splitlines())
+        return f"- [{eid}] {kind} {_fmt_box(box)}:\n    {indented}"
+    quoted = f' "{label}"' if label else ""
+    return f"- [{eid}] {kind}{quoted} {_fmt_box(box)}"
+
+
+def build_map(
+    board: Board,
+    events: list[dict[str, Any]] | None = None,
+    snapshots: list[dict[str, Any]] | None = None,
+) -> str:
+    """Compact macro overview of the board (BlurryShape + frames + edges + sketch clusters)."""
+    active = board.active_elements()
+    by_id = {str(e["id"]): e for e in active if "id" in e}
+
+    frames = [e for e in active if e.get("type") == "frame"]
+    arrows = [e for e in active if e.get("type") in ("arrow", "line")]
+    strokes = [e for e in active if e.get("type") == "freedraw"]
+    images = [e for e in active if e.get("type") == "image"]
+    nodes = [
+        e
+        for e in active
+        if e.get("type") not in ("frame", "arrow", "line", "freedraw")
+        and not (e.get("type") == "text" and e.get("containerId"))
+    ]
+
+    sketches = _cluster_sketches(strokes, nodes)
+    counts = (
+        f"{len(nodes) - len(images)} shape(s), {len(arrows)} arrow(s), "
+        f"{len(frames)} frame(s), {len(images)} image(s), {len(strokes)} sketch stroke(s)"
+    )
+
+    lines: list[str] = [
+        f"# {board.title} (board: {board.name})",
+        f"rev {board.rev} · updated {board.updated.isoformat(timespec='minutes')} · {counts}",
+    ]
+
+    if events:
+        recent_lines: list[str] = []
+        for ev in events[-6:]:
+            ch = ev.get("changes") or []
+            if ch:
+                actor = ev.get("actor", "?")
+                recent_lines.append(f"- {actor} ({ev.get('rev', '')}): {'; '.join(ch[:6])}")
+        if recent_lines:
+            lines.extend(["", "## recent changes", *recent_lines])
+
+    if not active:
+        lines.extend(["", "(empty board — use BoardPatch to add frames, nodes, stickies, or arrows)"])
+        return "\n".join(lines) + "\n"
+
+    frame_ids = {str(f["id"]) for f in frames}
+    if frames:
+        lines.extend(["", "## frames"])
+        for frame in frames:
+            fid = str(frame["id"])
+            ftitle = _label_of(frame, by_id) or fid
+            children = [n for n in nodes if n.get("frameId") == fid]
+            lines.append(f"\n### [{fid}] \"{ftitle}\" {_fmt_box(_bbox(frame))} ({len(children)} item(s))")
+            if not children:
+                lines.append("- (empty frame)")
+            for child in children[:25]:
+                lines.append(_format_node_line(child, by_id, board.files, sketches))
+            if len(children) > 25:
+                lines.append(f"- … (+{len(children) - 25} more; use BoardZoom({board.name!r}, {fid!r}))")
+
+    unframed = [n for n in nodes if n.get("frameId") not in frame_ids]
+    if unframed:
+        lines.extend(["", "## unframed" if frames else "## elements"])
+        for node in unframed[:40]:
+            lines.append(_format_node_line(node, by_id, board.files, sketches))
+        if len(unframed) > 40:
+            lines.append(f"- … (+{len(unframed) - 40} more; use BoardZoom to inspect a region)")
+
+    if arrows:
+        lines.extend(["", "## connections"])
+        for arrow in arrows[:50]:
+            lines.append(_format_connection(arrow, by_id, nodes))
+        if len(arrows) > 50:
+            lines.append(f"- … (+{len(arrows) - 50} more)")
+
+    if sketches:
+        lines.extend(["", "## freehand sketches"])
+        for cluster in sketches:
+            near = f" near {', '.join(f'[{nid}]' for nid in cluster['near'])}" if cluster["near"] else ""
+            lines.append(
+                f"- [{cluster['id']}] {cluster['count']} stroke(s) {_fmt_box(cluster['box'])}{near}"
+            )
+
+    if snapshots:
+        lines.extend(["", "## visual snapshots"])
+        for snap in snapshots[:3]:
+            targets = f" targets={','.join(snap['targets'])}" if snap.get("targets") else ""
+            lines.append(f"- {snap['id']}{targets} -> {snap['path']}")
+
+    return "\n".join(lines) + "\n"
+
+
+def _parse_bbox(target: str) -> tuple[float, float, float, float] | None:
+    parts = [p.strip() for p in target.split(",")]
+    if len(parts) != 4:
+        return None
+    try:
+        x, y, w, h = (float(p) for p in parts)
+    except ValueError:
+        return None
+    return (x, y, x + abs(w), y + abs(h))
+
+
+def build_zoom(
+    board: Board,
+    target: str,
+    asset_path_of: Callable[[str], Path | None] | None = None,
+    snapshots: list[dict[str, Any]] | None = None,
+) -> str:
+    """Detailed view of a frame, element id(s) + neighbors, or bounding box `x,y,w,h`."""
+    active = board.active_elements()
+    by_id = {str(e["id"]): e for e in active if "id" in e}
+    arrows = [e for e in active if e.get("type") in ("arrow", "line")]
+    strokes = [e for e in active if e.get("type") == "freedraw"]
+    nodes = [
+        e
+        for e in active
+        if e.get("type") not in ("frame", "arrow", "line", "freedraw")
+        and not (e.get("type") == "text" and e.get("containerId"))
+    ]
+    sketches = _cluster_sketches(strokes, nodes)
+
+    target_clean = target.strip()
+    box = _parse_bbox(target_clean)
+    focused_ids: set[str] = set()
+    heading = f"# Zoom on {target_clean} (board: {board.name}, rev {board.rev})"
+
+    if box is not None:
+        heading = f"# Zoom on region {_fmt_box(box)} (board: {board.name}, rev {board.rev})"
+        for n in nodes:
+            if _intersects(_bbox(n), box):
+                focused_ids.add(str(n["id"]))
+    else:
+        requested = [t.strip() for t in target_clean.split(",") if t.strip()]
+        matched_any = False
+        for req in requested:
+            el = by_id.get(req)
+            if el is None:
+                continue
+            matched_any = True
+            if el.get("type") == "frame":
+                fid = str(el["id"])
+                ftitle = _label_of(el, by_id) or fid
+                heading = f'# Zoom on frame [{fid}] "{ftitle}" {_fmt_box(_bbox(el))} (board: {board.name}, rev {board.rev})'
+                for n in nodes:
+                    if n.get("frameId") == fid or _intersects(_bbox(n), _bbox(el)):
+                        focused_ids.add(str(n["id"]))
+            else:
+                focused_ids.add(str(el["id"]))
+        if not matched_any:
+            available = ", ".join(
+                f"[{e['id']}]" for e in active if e.get("type") == "frame"
+            ) or ", ".join(f"[{n['id']}]" for n in nodes[:12])
+            return (
+                f"Target {target!r} not found on board {board.name!r} (rev {board.rev}).\n"
+                f"Available targets: {available or '(board is empty)'}\n"
+            )
+
+    # Include 1-hop connected neighbors when zooming on specific element ids.
+    neighbor_ids: set[str] = set()
+    relevant_arrows: list[dict[str, Any]] = []
+    for arrow in arrows:
+        s = (arrow.get("startBinding") or {}).get("elementId")
+        e = (arrow.get("endBinding") or {}).get("elementId")
+        if s in focused_ids or e in focused_ids:
+            relevant_arrows.append(arrow)
+            if s and s not in focused_ids:
+                neighbor_ids.add(str(s))
+            if e and e not in focused_ids:
+                neighbor_ids.add(str(e))
+
+    lines: list[str] = [heading, ""]
+
+    focused_nodes = [by_id[eid] for eid in sorted(focused_ids) if eid in by_id]
+    if not focused_nodes:
+        lines.append("(no elements in this frame or region)")
+    else:
+        lines.append("## elements")
+        for el in focused_nodes:
+            lines.append(_format_node_line(el, by_id, board.files, sketches, full=True))
+            details: list[str] = []
+            if el.get("frameId"):
+                details.append(f"frame={el['frameId']}")
+            if el.get("backgroundColor") and el.get("backgroundColor") != "transparent":
+                details.append(f"bg={el['backgroundColor']}")
+            if el.get("strokeColor"):
+                details.append(f"stroke={el['strokeColor']}")
+            if el.get("type") == "image":
+                fid = str(el.get("fileId") or "")
+                asset_id = (board.files.get(fid) or {}).get("assetId", "")
+                if asset_id and asset_path_of:
+                    apath = asset_path_of(asset_id)
+                    if apath:
+                        details.append(f"file={apath}")
+            if details:
+                lines.append(f"    ({', '.join(details)})")
+
+    if neighbor_ids:
+        lines.extend(["", "## connected neighbors"])
+        for nid in sorted(neighbor_ids):
+            nel = by_id.get(nid)
+            if nel:
+                lines.append(_format_node_line(nel, by_id, board.files, sketches, full=False))
+
+    if relevant_arrows:
+        lines.extend(["", "## connections"])
+        for arrow in relevant_arrows:
+            lines.append(_format_connection(arrow, by_id, nodes))
+
+    nearby_sketches = [
+        c for c in sketches if any(nid in focused_ids for nid in c["near"])
+        or (box is not None and _intersects(c["box"], box))
+    ]
+    if nearby_sketches:
+        lines.extend(["", "## freehand sketches in view"])
+        for cluster in nearby_sketches:
+            lines.append(
+                f"- [{cluster['id']}] {cluster['count']} stroke(s) {_fmt_box(cluster['box'])} "
+                f"near {', '.join(f'[{i}]' for i in cluster['near'])}"
+            )
+
+    if snapshots:
+        matched_snaps = [
+            s for s in snapshots
+            if not s.get("targets") or any(t in focused_ids or t == target_clean for t in s["targets"])
+        ][:3]
+        if matched_snaps:
+            lines.extend(["", "## visual snapshots"])
+            for snap in matched_snaps:
+                lines.append(f"- {snap['id']} -> {snap['path']}")
+
+    return "\n".join(lines) + "\n"

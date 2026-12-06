@@ -1,0 +1,102 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import {
+  appStateSignature,
+  elementsSignature,
+  parseRoute,
+  partitionFiles,
+  reconcileElements,
+  sceneSignature,
+  selectionContext,
+  slugifyBoardName,
+} from '../frontend/src/helpers.js';
+
+test('elementsSignature ignores viewport and tracks version changes', () => {
+  const a = [{ id: 'n1', version: 1, versionNonce: 10, isDeleted: false }];
+  const b = [{ id: 'n1', version: 2, versionNonce: 11, isDeleted: false }];
+  assert.notEqual(elementsSignature(a), elementsSignature(b));
+  assert.equal(elementsSignature([]), '');
+});
+
+test('sceneSignature tracks persisted appState settings while ignoring camera scroll/zoom', () => {
+  const els = [{ id: 'n1', version: 1, versionNonce: 1, isDeleted: false }];
+  const s1 = sceneSignature(els, { viewBackgroundColor: '#ffffff', scrollX: 0, zoom: { value: 1 } });
+  const s2 = sceneSignature(els, { viewBackgroundColor: '#ffffff', scrollX: 500, zoom: { value: 2 } });
+  const s3 = sceneSignature(els, { viewBackgroundColor: '#f8f9fa', scrollX: 0, gridModeEnabled: true });
+  assert.equal(s1, s2);
+  assert.notEqual(s1, s3);
+  assert.notEqual(appStateSignature({ gridSize: 20 }), appStateSignature({ gridSize: 40 }));
+});
+
+test('reconcileElements merges concurrent edits by version and versionNonce', () => {
+  const local = [
+    { id: 'a', version: 2, versionNonce: 1, x: 10 },
+    { id: 'b', version: 1, versionNonce: 5, x: 20 },
+    { id: 'local_only', version: 1, versionNonce: 1, x: 30 },
+  ];
+  const remote = [
+    { id: 'a', version: 1, versionNonce: 99, x: 999 },
+    { id: 'b', version: 1, versionNonce: 8, x: 200 },
+    { id: 'remote_only', version: 1, versionNonce: 1, x: 40 },
+  ];
+  const merged = Object.fromEntries(reconcileElements(local, remote).map((e) => [e.id, e]));
+  assert.equal(merged.a.x, 10);
+  assert.equal(merged.b.x, 200);
+  assert.equal(merged.local_only.x, 30);
+  assert.equal(merged.remote_only.x, 40);
+});
+
+test('partitionFiles externalizes only new dataURL images and reuses cached assetIds', () => {
+  const files = {
+    f1: { id: 'f1', mimeType: 'image/png', dataURL: 'data:image/png;base64,AAA' },
+    f2: { id: 'f2', mimeType: 'image/png', dataURL: 'data:image/png;base64,BBB' },
+  };
+  const cache = { f1: { assetId: 'hash1234', mimeType: 'image/png' } };
+  const { toUpload, manifest } = partitionFiles(files, cache);
+
+  assert.equal(toUpload.length, 1);
+  assert.equal(toUpload[0].fileId, 'f2');
+  assert.equal(manifest.f1.assetId, 'hash1234');
+  assert.equal('dataURL' in manifest.f1, false);
+
+  // When elements are supplied, files belonging only to deleted elements are excluded.
+  const elements = [
+    { id: 'img1', type: 'image', fileId: 'f1', isDeleted: false },
+    { id: 'img2', type: 'image', fileId: 'f2', isDeleted: true },
+  ];
+  const filtered = partitionFiles(files, cache, elements);
+  assert.equal(filtered.toUpload.length, 0);
+  assert.deepEqual(Object.keys(filtered.manifest), ['f1']);
+});
+
+test('selectionContext resolves container ids and recommends snapshots for images/sketches', () => {
+  const elements = [
+    { id: 'box1', type: 'rectangle', isDeleted: false },
+    { id: 'txt1', type: 'text', containerId: 'box1', isDeleted: false },
+    { id: 'img1', type: 'image', isDeleted: false },
+  ];
+  const onText = selectionContext(elements, { txt1: true });
+  assert.equal(onText.scope, 'selection');
+  assert.deepEqual(onText.targetIds, ['box1']);
+  assert.equal(onText.suggestSnapshot, false);
+
+  const onImg = selectionContext(elements, { img1: true });
+  assert.equal(onImg.suggestSnapshot, true);
+
+  const whole = selectionContext(elements, {});
+  assert.equal(whole.scope, 'board');
+  assert.equal(whole.suggestSnapshot, true);
+});
+
+test('slugifyBoardName produces safe URL and file slugs', () => {
+  assert.equal(slugifyBoardName('Auth Flow (v2)!'), 'auth-flow-v2');
+  assert.equal(slugifyBoardName('   ...hello world  '), 'hello-world');
+  assert.equal(slugifyBoardName(''), '');
+});
+
+test('parseRoute recognizes /b/<name>, /d/<name>, and board list', () => {
+  assert.deepEqual(parseRoute('/'), { view: 'list', name: null });
+  assert.deepEqual(parseRoute('/b/auth-flow'), { view: 'board', name: 'auth-flow' });
+  assert.deepEqual(parseRoute('/d/legacy%20name'), { view: 'board', name: 'legacy name' });
+});
