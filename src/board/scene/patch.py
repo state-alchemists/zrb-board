@@ -26,6 +26,8 @@ def split_title_operation(
     the elements, and the two land in one revision. A patch carries at most one
     `rename`, because two titles in one batch is a question rather than an edit.
     """
+    if not operations:
+        raise PatchError("ops must be a non-empty list of operations")
     title: str | None = None
     title_index = 0
     element_ops: list[dict[str, Any]] = []

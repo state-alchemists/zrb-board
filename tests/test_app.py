@@ -178,3 +178,6 @@ def test_patch_renames_a_board_beside_its_elements(client):
     )
     assert refused.status_code == 422
     assert client.get("/api/boards/map").json()["title"] == "Still a map"
+
+    # An empty patch is still refused: splitting a rename out must not turn it into a no-op.
+    assert client.post("/api/boards/map/patch", json={"ops": []}).status_code == 422
