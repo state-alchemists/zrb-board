@@ -288,6 +288,14 @@ export default function CanvasView({ name, onBack, onOpen }) {
         const merged = reconcileElements(local, remote.elements || []);
         revRef.current = remote.rev;
         setRev(remote.rev);
+        // A rename rides on the revision, not on the element list, so the title
+        // has to be read from the fetched board or the canvas keeps the old one.
+        if (remote.title) {
+          setTitle(remote.title);
+          setAllBoards((prev) =>
+            prev.map((b) => (b.name === name ? { ...b, title: remote.title } : b)),
+          );
+        }
         lastSigRef.current = sceneSignature(merged, api.getAppState());
         api.updateScene({ elements: merged });
 
