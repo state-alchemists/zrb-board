@@ -553,6 +553,7 @@ class Store:
             }
             self._board_path(name).unlink()
             self._event_path(name).unlink(missing_ok=True)
+            self._legacy_annotation_path(name).unlink(missing_ok=True)
             self._remove_board_snapshots(name)
             self._retire_board_marks(name)
             self._gc_unreferenced_assets(candidate_ids=removed_assets)
@@ -845,6 +846,15 @@ class Store:
 
     def _event_path(self, name: str) -> Path:
         return self.events_dir / f"{name}.jsonl"
+
+    def _legacy_annotation_path(self, name: str) -> Path:
+        """Where a board older than the canvas rewrite kept its margin notes.
+
+        Nothing reads or writes this file any more -- the rewrite moved notes onto the
+        canvas -- but a board that predates it still has one, and nothing deleted it
+        when its board went. So the folder collected notes no page could reach.
+        """
+        return self.meta_dir / f"{name}.annotations.json"
 
     def _filter_app_state(self, state: dict[str, Any]) -> dict[str, Any]:
         filtered = {k: state[k] for k in PERSISTED_APP_STATE_KEYS if k in state}

@@ -36,6 +36,19 @@ def test_create_read_list_and_remove_board(store):
         store.read("auth-flow")
 
 
+def test_remove_takes_the_legacy_annotation_file_with_the_board(store):
+    # A board older than the canvas rewrite left its margin notes in the meta folder,
+    # and nothing has written or read that file since. Deleting the board used to leave
+    # it behind, so the folder collected notes no page could reach.
+    store.create("old")
+    legacy = store.meta_dir / "old.annotations.json"
+    legacy.write_text('{"annotations": [{"id": "a1", "note": "a quote, annotated"}]}')
+
+    store.remove("old")
+
+    assert not legacy.exists()
+
+
 def test_create_refuses_duplicate_or_unsafe_names(store):
     store.create("one")
     with pytest.raises(BoardExists):
