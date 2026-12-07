@@ -182,6 +182,7 @@ def BoardPatch(
     """Apply incremental semantic edits to a canvas board without rewriting the whole scene.
 
     Supported operations in `ops`:
+      - {"op": "rename", "title": "What the board is about now"}
       - {"op": "add_frame", "id": "f1", "title": "Auth", "place": "auto"}
       - {"op": "add_node", "id": "n1", "shape": "rectangle|ellipse|diamond|sticky|text",
          "text": "API Gateway", "color": "blue|green|yellow|red|purple|orange|teal|gray",
@@ -201,6 +202,10 @@ def BoardPatch(
     immediately reference them in `connect` or `place` within the same `ops` list. Use
     `add_markdown` for tables, specs, checklists, code snippets, or Mermaid diagrams, and
     `add_node` + `connect` for interactive box-and-arrow diagrams.
+
+    `rename` changes the board's own title rather than an element, so it is the one
+    operation that names no id. Send it at most once per call; a rename and element
+    edits in one call land in one revision.
 
     Args:
       name: Board name.

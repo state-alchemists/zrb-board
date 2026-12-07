@@ -332,3 +332,25 @@ def test_markdown_card_diff_tracks_add_body_edit_and_removal(store):
     card_deleted = {**card_v2, "isDeleted": True, "version": 3, "versionNonce": 3}
     _, del_changes = store.save("notes", [card_deleted], rev=b2.rev)
     assert any('- removed markdown [md1] "Spec"' in c for c in del_changes)
+
+
+def test_save_reports_a_rename_as_a_change_and_an_event(store):
+    # A rename moves the rev, so a consumer holding the old rev must be told what moved;
+    # without a change line the event log skipped it and the delta came back empty.
+    created = store.create("map", title="A map")
+
+    saved, changes = store.save("map", created.elements, rev=created.rev, title="A better map")
+
+    assert saved.title == "A better map"
+    assert saved.rev != created.rev
+    assert changes == ['~ renamed the board to "A better map"']
+    events = store.events("map", since_rev=created.rev)
+    assert events[-1]["rev"] == saved.rev
+    assert events[-1]["changes"] == changes
+
+
+def test_save_leaves_the_changes_alone_when_the_title_stays(store):
+    created = store.create("plain", title="Plain")
+    saved, changes = store.save("plain", created.elements, rev=created.rev, title="Plain")
+    assert saved.rev == created.rev
+    assert changes == []

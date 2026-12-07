@@ -127,7 +127,7 @@ Seven auto-approved tools in `src/board/tools.py`:
 | `BoardMap` | token-efficient macro map (frames, BlurryShapes, edges, clustered sketches, recent change deltas) |
 | `BoardZoom` | focused view of a frame, element id(s) + neighbors, or `x,y,w,h` region — full text, bounds, and local image/snapshot paths |
 | `BoardCreate` | create a new empty canvas board (409 if name exists) |
-| `BoardPatch` | incremental semantic edits (`add_frame`, `add_node`, `add_note`, `add_markdown`, `connect`, `update`, `delete`, `layout`) with relative placement (`right_of:`, `below:`, `inside:`) and auto-sizing |
+| `BoardPatch` | incremental semantic edits (`rename`, `add_frame`, `add_node`, `add_note`, `add_markdown`, `connect`, `update`, `delete`, `layout`) with relative placement (`right_of:`, `below:`, `inside:`) and auto-sizing |
 | `BoardSnapshot` | list exact local PNG paths for composited snapshots and pasted images |
 | `BoardRetireMarks` | retire handled nudge marks by `id` or timestamp watermark |
 

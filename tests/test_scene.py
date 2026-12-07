@@ -173,3 +173,34 @@ def test_add_update_and_connect_markdown_card():
     assert updated["customData"]["title"] == "Updated SLA"
     assert updated["customData"]["markdown"] == "- [x] Verified\n- [ ] Rollout"
     assert not any(b.get("type") == "text" for b in updated["boundElements"])
+
+
+def test_split_title_operation_takes_the_rename_out_of_the_patch():
+    element_ops = [
+        {"op": "add_node", "id": "n1", "text": "Gateway"},
+        {"op": "delete", "ids": ["n0"]},
+    ]
+    title, rest = scene.split_title_operation(
+        [*element_ops, {"op": "rename", "title": "  Where each piece lives  "}]
+    )
+    assert title == "Where each piece lives"
+    assert rest == element_ops
+
+
+def test_split_title_operation_leaves_a_patch_without_a_rename_alone():
+    ops = [{"op": "layout", "frame": "f1", "direction": "LR"}]
+    assert scene.split_title_operation(ops) == (None, ops)
+
+
+def test_split_title_operation_refuses_a_blank_or_repeated_rename():
+    with pytest.raises(scene.PatchError):
+        scene.split_title_operation([{"op": "rename", "title": "   "}])
+    with pytest.raises(scene.PatchError):
+        scene.split_title_operation([{"op": "rename"}])
+    with pytest.raises(scene.PatchError):
+        scene.split_title_operation(
+            [
+                {"op": "rename", "title": "One"},
+                {"op": "rename", "title": "Two"},
+            ]
+        )

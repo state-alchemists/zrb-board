@@ -509,6 +509,8 @@ class Store:
             dropped_assets = old_assets - new_assets
 
             changes = diff_elements(current.elements, merged_elements)
+            if new_title != current.title:
+                changes = [f'~ renamed the board to "{new_title}"', *changes]
             new_rev = scene_rev(merged_elements, new_title)
 
             if new_rev == current.rev and merged_state == current.app_state and merged_files == current.files:

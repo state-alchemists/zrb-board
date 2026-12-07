@@ -68,8 +68,9 @@ seed values, stroke point arrays). `zrb-board` never feeds raw JSON to the model
 
 Instead of asking an LLM to emit 40-field Excalidraw JSON or compute pixel coordinates:
 
-- `BoardPatch` accepts concise operations: `add_frame`, `add_node`, `add_note`,
-  `add_markdown`, `connect`, `update`, `delete`, and `layout`.
+- `BoardPatch` accepts concise operations: `rename`, `add_frame`, `add_node`, `add_note`,
+  `add_markdown`, `connect`, `update`, `delete`, and `layout`. `rename` sets the board's
+  own title, the one thing a patch changes that is not an element.
 - Nodes and Markdown cards auto-size to fit their content, and shapes create proper
   Excalidraw bound text (`containerId` + `boundElements`) so text moves when dragged.
 - Arrows bind cleanly edge-to-edge (`startBinding` / `endBinding`) and recalculate when
@@ -106,10 +107,11 @@ The server is one package, split by responsibility:
 - `app.py` — HTTP routes, request models, and the CLI.
 - `store.py` — board files, externalized assets, snapshots, events, inbox, and live streams.
 - `scene/` — Excalidraw scene construction and semantic patches:
-  - `patch.py` — the public `apply_patch` entry point.
+  - `patch.py` — the public `apply_patch` entry point, and `split_title_operation`, which
+    lifts a `rename` out because a title is the board's, not an element's.
   - `editor.py` — the mutable scene copy, placement, and dependent-element updates.
   - `elements.py`, `geometry.py`, `text.py` — element factories and shared measurements.
-  - `operations/` — one focused module per patch operation (`add_frame`, `add_node`,
+  - `operations/` — one focused module per element operation (`add_frame`, `add_node`,
     `add_note`, `add_markdown`, `connect`, `update`, `delete`, and `layout`).
 - `digest.py` — token-efficient `BoardMap` / `BoardZoom` text.
 - `nudge.py` — the inbox-to-agent trigger.
