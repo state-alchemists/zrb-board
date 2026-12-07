@@ -104,3 +104,15 @@ def test_end_to_end_agent_workflow(wired_tools, client):
 
     retired = wired_tools.BoardRetireMarks(purpose="done")
     assert "Retired 1 mark" in retired
+
+
+def test_board_patch_renames_the_board(wired_tools):
+    wired_tools.BoardCreate("atlas", title="Atlas")
+
+    renamed = wired_tools.BoardPatch(
+        "atlas",
+        ops=[{"op": "rename", "title": "Atlas, renamed"}],
+        purpose="retitle the board",
+    )
+    assert "renamed the board to 'Atlas, renamed'" in renamed
+    assert "atlas — Atlas, renamed" in wired_tools.BoardState()

@@ -140,3 +140,41 @@ def test_assets_snapshots_and_structured_inbox(client):
     # SPA routes serve the built Excalidraw index page.
     assert client.get("/").status_code == 200
     assert client.get("/b/ui").status_code == 200
+
+
+def test_patch_renames_a_board_beside_its_elements(client):
+    created = client.post("/api/boards", json={"name": "map", "title": "A map"}).json()
+
+    patched = client.post(
+        "/api/boards/map/patch",
+        json={
+            "ops": [
+                {"op": "add_node", "id": "n1", "text": "Gateway"},
+                {"op": "rename", "title": "Where each piece lives"},
+            ],
+            "actor": "tara",
+        },
+    )
+    assert patched.status_code == 200
+    body = patched.json()
+    assert body["applied"][0] == "renamed the board to 'Where each piece lives'"
+
+    board = client.get("/api/boards/map").json()
+    assert board["title"] == "Where each piece lives"
+    assert [e["id"] for e in board["elements"] if e["type"] == "rectangle"] == ["n1"]
+    assert board["rev"] == body["rev"] != created["rev"]
+
+    # A rename on its own is a whole patch: the elements stay as they were.
+    renamed_only = client.post(
+        "/api/boards/map/patch", json={"ops": [{"op": "rename", "title": "Still a map"}]}
+    )
+    assert renamed_only.status_code == 200
+    assert client.get("/api/boards/map").json()["title"] == "Still a map"
+    assert len(client.get("/api/boards/map").json()["elements"]) == len(board["elements"])
+
+    # A blank title is refused before anything is written.
+    refused = client.post(
+        "/api/boards/map/patch", json={"ops": [{"op": "rename", "title": "  "}]}
+    )
+    assert refused.status_code == 422
+    assert client.get("/api/boards/map").json()["title"] == "Still a map"

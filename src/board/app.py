@@ -289,15 +289,23 @@ def _register_routes(app: FastAPI, store: Store) -> None:
                     },
                 )
             try:
-                new_elements, applied = scene.apply_patch(current.elements, body.ops)
+                title, element_ops = scene.split_title_operation(body.ops)
+                new_elements, applied = (
+                    scene.apply_patch(current.elements, element_ops)
+                    if element_ops
+                    else (current.elements, [])
+                )
             except PatchError as err:
                 raise HTTPException(status_code=422, detail=str(err)) from None
+            if title is not None:
+                applied = [f"renamed the board to {title!r}", *applied]
             updated_board, changes = store.save(
                 name,
                 elements=new_elements,
                 app_state=current.app_state,
                 files=current.files,
                 rev=current.rev,
+                title=title,
                 actor=body.actor,
                 merge=False,
             )
