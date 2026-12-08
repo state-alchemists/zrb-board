@@ -146,6 +146,29 @@ Seven auto-approved tools in `src/board/tools.py`:
 | `BoardSnapshot` | list exact local PNG paths for composited snapshots and pasted images |
 | `BoardRetireMarks` | retire handled nudge marks by `id` or timestamp watermark |
 
+## Use it from another agent
+
+The same seven tools are an MCP server on stdin/stdout, for an agent that is not zrb. Start
+the board, then point the client at it:
+
+```json
+{
+  "mcpServers": {
+    "zrb-board": {
+      "command": "zrb-board",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+The server needs the `mcp` package: `pip install "zrb-board[mcp]"`. Without it, `zrb-board mcp`
+says so on stderr and exits 2.
+
+A zrb user must not add this to `mcp-config.json`: zrb already has `BoardState` and the other
+six through `board.zrb_init`, so they would appear twice — once native, once over MCP — and
+the agent would pick between two identical tool names.
+
 ## API
 
 | Route | Purpose |
