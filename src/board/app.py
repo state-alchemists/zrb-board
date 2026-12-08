@@ -488,6 +488,7 @@ zrb-board — an Excalidraw-backed collaborative whiteboard for a human and a co
     zrb-board -d           serve in the background, with a pid file and a log
     zrb-board stop         stop the background server
     zrb-board status       whether it is running, and whether it answers
+    zrb-board mcp          serve the seven tools over MCP on stdin/stdout
     zrb-board --version    print the installed version
 """
 
@@ -536,6 +537,23 @@ def background() -> None:
     print(f"Started pid {pid}, but nothing answers at {url} yet. Log: {log}")
 
 
+MCP_INSTALL_HINT = (
+    "zrb-board: the MCP server needs the `mcp` package:\n"
+    '  pip install "zrb-board[mcp]"'
+)
+
+
+def serve_mcp() -> None:
+    try:
+        from board.mcp_server import build
+    except ImportError as failure:
+        # The cause rides along: a `mcp` that is not the SDK earlier on sys.path fails the
+        # import too, and the plain hint would send that person to install what they have.
+        print(f"{MCP_INSTALL_HINT}\n  (the import said: {failure})", file=sys.stderr)
+        raise SystemExit(2) from None
+    build().run(transport="stdio")
+
+
 def main() -> None:
     args = sys.argv[1:]
     if args == ["init-path"]:
@@ -553,6 +571,9 @@ def main() -> None:
         return
     if args in (["-h"], ["--help"]):
         print(USAGE)
+        return
+    if args == ["mcp"]:
+        serve_mcp()
         return
     if args in (["-d"], ["--background"]):
         background()

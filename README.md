@@ -122,13 +122,13 @@ pipx inject --include-apps zrb zrb-board   # if zrb came from pipx
 export ZRB_INIT_MODULES="${ZRB_INIT_MODULES:+$ZRB_INIT_MODULES,}board.zrb_init"
 ```
 
-`--include-apps` is what links the `zrb-board` command beside `zrb` — the canvas server;
-plain `pipx inject` installs the package and links no command. A white-labeled zrb reads
-`<its prefix>_INIT_MODULES` (`_ZRB_ENV_PREFIX` names it), so replace `ZRB` above when it is
-set. A `pipx install zrb-board` on its own is not enough for the zrb side either: zrb
-imports `board.zrb_init`, and its environment cannot see a package installed into another.
-If a profile line still exports `ZRB_INIT_SCRIPTS=...board/zrb_init.py`, remove it first:
-with both, the module loads twice and the seven tools register twice.
+`--include-apps` is what links the `zrb-board` command beside `zrb` — the canvas server, and
+`zrb-board mcp`; plain `pipx inject` installs the package and links no command. A
+white-labeled zrb reads `<its prefix>_INIT_MODULES` (`_ZRB_ENV_PREFIX` names it), so replace
+`ZRB` above when it is set. A `pipx install zrb-board` on its own is not enough for the zrb
+side either: zrb imports `board.zrb_init`, and its environment cannot see a package installed
+into another. If a profile line still exports `ZRB_INIT_SCRIPTS=...board/zrb_init.py`, remove
+it first: with both, the module loads twice and the seven tools register twice.
 
 `zrb-board init-path` is gone: the profile names the module, and nothing loads the file by
 path any more. A profile still carrying `$(zrb-board init-path)` captures an empty string and
@@ -145,6 +145,29 @@ Seven auto-approved tools in `src/board/tools.py`:
 | `BoardPatch` | incremental semantic edits (`rename`, `add_frame`, `add_node`, `add_note`, `add_markdown`, `connect`, `update`, `delete`, `layout`) with relative placement (`right_of:`, `below:`, `inside:`) and auto-sizing |
 | `BoardSnapshot` | list exact local PNG paths for composited snapshots and pasted images |
 | `BoardRetireMarks` | retire handled nudge marks by `id` or timestamp watermark |
+
+## Use it from another agent
+
+The same seven tools are an MCP server on stdin/stdout, for an agent that is not zrb. Start
+the board, then point the client at it:
+
+```json
+{
+  "mcpServers": {
+    "zrb-board": {
+      "command": "zrb-board",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+The server needs the `mcp` package: `pip install "zrb-board[mcp]"`. Without it, `zrb-board mcp`
+says so on stderr and exits 2.
+
+A zrb user must not add this to `mcp-config.json`: zrb already has `BoardState` and the other
+six through `board.zrb_init`, so they would appear twice — once native, once over MCP — and
+the agent would pick between two identical tool names.
 
 ## API
 

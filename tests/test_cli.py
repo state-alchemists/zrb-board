@@ -72,9 +72,20 @@ def test_should_name_the_variable_zrb_reads_under_its_own_prefix(
     assert served == []
 
 
+def test_should_say_how_to_install_mcp_when_it_is_missing(monkeypatch, capsys, served):
+    monkeypatch.setitem(sys.modules, "board.mcp_server", None)
+    with pytest.raises(SystemExit) as refused:
+        _run(monkeypatch, "mcp")
+    printed = capsys.readouterr()
+    assert refused.value.code == 2
+    assert printed.out == ""
+    assert "zrb-board[mcp]" in printed.err
+    assert served == []
+
+
 def test_should_explain_itself_when_asked(monkeypatch, capsys, served):
     _run(monkeypatch, "--help")
     printed = capsys.readouterr().out
-    assert "--version" in printed
+    assert "--version" in printed and "mcp" in printed
     assert "init-path" not in printed
     assert served == []
