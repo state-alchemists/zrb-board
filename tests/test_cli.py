@@ -73,7 +73,7 @@ def test_should_name_the_variable_zrb_reads_under_its_own_prefix(
 
 
 def test_should_say_how_to_install_mcp_when_it_is_missing(monkeypatch, capsys, served):
-    monkeypatch.setitem(sys.modules, "board.mcp", None)
+    monkeypatch.setitem(sys.modules, "board.mcp_server", None)
     with pytest.raises(SystemExit) as refused:
         _run(monkeypatch, "mcp")
     printed = capsys.readouterr()

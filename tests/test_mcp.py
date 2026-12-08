@@ -7,10 +7,12 @@ session, and the reply has to come from `board.tools`' own request path.
 
 import asyncio
 import json
+import os
 import subprocess
 import sys
+from pathlib import Path
 
-from board import mcp as mcp_module
+from board import mcp_server as mcp_module
 from board import tools as tools_module
 from mcp.shared.memory import create_connected_server_and_client_session
 
@@ -79,9 +81,27 @@ def test_should_answer_a_tool_call_from_board_tools(monkeypatch):
 
 def test_should_keep_its_own_stdout_clean():
     loaded = subprocess.run(
-        [sys.executable, "-c", "import board.mcp"],
+        [sys.executable, "-c", "import board.mcp_server"],
         capture_output=True,
         text=True,
         check=True,
     )
     assert loaded.stdout == ""
+
+
+def test_should_leave_the_name_mcp_to_the_sdk():
+    """`import mcp` reaches the SDK even with this package's directory on `sys.path`.
+
+    zrb's exec-by-path loader appended `.../src/board` to PYTHONPATH, so a module named
+    `mcp` in that directory answered `import mcp` and the server imported itself instead
+    of the SDK. The file is `mcp_server.py` for that reason, and this keeps it that way.
+    """
+    package_dir = Path(mcp_module.__file__).parent
+    loaded = subprocess.run(
+        [sys.executable, "-c", "import mcp; print(mcp.__file__)"],
+        capture_output=True,
+        text=True,
+        check=True,
+        env={**os.environ, "PYTHONPATH": str(package_dir)},
+    )
+    assert Path(loaded.stdout.strip()).parent != package_dir

@@ -545,10 +545,10 @@ MCP_INSTALL_HINT = (
 
 def serve_mcp() -> None:
     try:
-        from board.mcp import build
+        from board.mcp_server import build
     except ImportError as failure:
-        # The cause rides along: a `mcp` of one's own earlier on sys.path fails the import
-        # too, and the plain hint would send that person to install what they already have.
+        # The cause rides along: a `mcp` that is not the SDK earlier on sys.path fails the
+        # import too, and the plain hint would send that person to install what they have.
         print(f"{MCP_INSTALL_HINT}\n  (the import said: {failure})", file=sys.stderr)
         raise SystemExit(2) from None
     build().run(transport="stdio")
