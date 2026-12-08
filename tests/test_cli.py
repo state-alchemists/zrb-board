@@ -48,14 +48,20 @@ def test_should_serve_when_given_no_argument(monkeypatch, served, tmp_path):
     assert len(served) == 1
 
 
-def test_should_print_the_path_of_the_agent_side(monkeypatch, capsys, served):
-    _run(monkeypatch, "init-path")
-    assert capsys.readouterr().out.strip().endswith("zrb_init.py")
+def test_should_refuse_a_command_it_has_retired(monkeypatch, capsys, served):
+    with pytest.raises(SystemExit) as refused:
+        _run(monkeypatch, "init-path")
+    printed = capsys.readouterr()
+    assert refused.value.code == 2
+    assert printed.out == ""
+    assert "`init-path` is gone" in printed.err
+    assert "ZRB_INIT_MODULES" in printed.err
     assert served == []
 
 
 def test_should_explain_itself_when_asked(monkeypatch, capsys, served):
     _run(monkeypatch, "--help")
     printed = capsys.readouterr().out
-    assert "init-path" in printed and "--version" in printed
+    assert "--version" in printed
+    assert "init-path" not in printed
     assert served == []

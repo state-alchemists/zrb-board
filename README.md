@@ -116,8 +116,12 @@ zrb-board stop      # stops that pid cleanly
 Register with zrb via:
 
 ```sh
-export ZRB_INIT_SCRIPTS="$ZRB_INIT_SCRIPTS:$(zrb-board init-path)"
+export ZRB_INIT_MODULES="${ZRB_INIT_MODULES:+$ZRB_INIT_MODULES,}board.zrb_init"
 ```
+
+`zrb-board init-path` is gone: the profile names the module, and nothing loads the file by
+path any more. A profile still carrying `$(zrb-board init-path)` captures an empty string and
+prints the warning in your terminal.
 
 Seven auto-approved tools in `src/board/tools.py`:
 
