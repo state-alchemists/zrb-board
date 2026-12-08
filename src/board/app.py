@@ -539,9 +539,12 @@ def background() -> None:
 def main() -> None:
     args = sys.argv[1:]
     if args == ["init-path"]:
+        # The variable carries the prefix zrb runs under: a white-labeled zrb reads
+        # `<its prefix>_INIT_MODULES`, and `ZRB_INIT_MODULES` would never be read.
+        variable = f"{config.prefix()}_INIT_MODULES"
         print(
             "zrb-board: `init-path` is gone. Load this package as an init module instead:\n"
-            '  export ZRB_INIT_MODULES="${ZRB_INIT_MODULES:+$ZRB_INIT_MODULES,}board.zrb_init"',
+            f'  export {variable}="${{{variable}:+${variable},}}board.zrb_init"',
             file=sys.stderr,
         )
         raise SystemExit(2)

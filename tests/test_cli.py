@@ -59,6 +59,19 @@ def test_should_refuse_a_command_it_has_retired(monkeypatch, capsys, served):
     assert served == []
 
 
+def test_should_name_the_variable_zrb_reads_under_its_own_prefix(
+    monkeypatch, capsys, served
+):
+    monkeypatch.setenv("_ZRB_ENV_PREFIX", "ACME")
+    with pytest.raises(SystemExit) as refused:
+        _run(monkeypatch, "init-path")
+    printed = capsys.readouterr()
+    assert refused.value.code == 2
+    assert 'export ACME_INIT_MODULES="${ACME_INIT_MODULES:+$ACME_INIT_MODULES,}board.zrb_init"' in printed.err
+    assert "ZRB_INIT_MODULES" not in printed.err
+    assert served == []
+
+
 def test_should_explain_itself_when_asked(monkeypatch, capsys, served):
     _run(monkeypatch, "--help")
     printed = capsys.readouterr().out

@@ -40,14 +40,19 @@ DEFAULT_AGENT_NAME = "agent"
 DEFAULT_USER_NAME = "user"
 
 
-def env_name(setting: str, prefix: str | None = None) -> str:
+def prefix() -> str:
+    """The prefix zrb is running under: the bare `_ZRB_ENV_PREFIX`, else `ZRB`."""
+    return os.getenv(PREFIX_VAR) or DEFAULT_PREFIX
+
+
+def env_name(setting: str, env_prefix: str | None = None) -> str:
     """The variable that holds a board setting: `HOME` -> `ZRB_BOARD_HOME`."""
-    return f"{prefix or os.getenv(PREFIX_VAR) or DEFAULT_PREFIX}_BOARD_{setting}"
+    return f"{env_prefix or prefix()}_BOARD_{setting}"
 
 
-def env_get(setting: str, default: str = "", prefix: str | None = None) -> str:
+def env_get(setting: str, default: str = "", env_prefix: str | None = None) -> str:
     """A board setting's value, spelled with the prefix zrb is running under."""
-    return os.getenv(env_name(setting, prefix), default)
+    return os.getenv(env_name(setting, env_prefix), default)
 
 
 def _folder(setting: str, fallback: Path) -> Path:

@@ -2,6 +2,9 @@
 
     export ZRB_INIT_MODULES="${ZRB_INIT_MODULES:+$ZRB_INIT_MODULES,}board.zrb_init"
 
+A white-labeled zrb reads `<its prefix>_INIT_MODULES` (`_ZRB_ENV_PREFIX` names the prefix);
+`zrb-board init-path` prints that line with the prefix in force.
+
 The tools live in `board/tools.py` and the trigger in `board/nudge.py`; nothing in the
 server imports this file, so `board.app` runs without zrb installed.
 """
