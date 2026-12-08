@@ -1,20 +1,18 @@
 """The board's zrb side: registers seven spatial whiteboard tools and the nudge trigger.
 
-    export ZRB_INIT_SCRIPTS="$ZRB_INIT_SCRIPTS:$(zrb-board init-path)"
+    export ZRB_INIT_MODULES="${ZRB_INIT_MODULES:+$ZRB_INIT_MODULES,}board.zrb_init"
+
+A white-labeled zrb reads `<its prefix>_INIT_MODULES` (`_ZRB_ENV_PREFIX` names the prefix);
+`zrb-board init-path` prints that line with the prefix in force.
 
 The tools live in `board/tools.py` and the trigger in `board/nudge.py`; nothing in the
 server imports this file, so `board.app` runs without zrb installed.
 """
 
-import os
-import sys
+from zrb.builtin import llm_chat
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-from zrb.builtin import llm_chat  # noqa: E402
-
-from board.nudge import board_nudge  # noqa: E402
-from board.tools import (  # noqa: E402
+from board.nudge import board_nudge
+from board.tools import (
     BoardCreate,
     BoardMap,
     BoardPatch,

@@ -488,7 +488,6 @@ zrb-board — an Excalidraw-backed collaborative whiteboard for a human and a co
     zrb-board -d           serve in the background, with a pid file and a log
     zrb-board stop         stop the background server
     zrb-board status       whether it is running, and whether it answers
-    zrb-board init-path    print board/zrb_init.py, for ZRB_INIT_SCRIPTS
     zrb-board --version    print the installed version
 """
 
@@ -540,8 +539,15 @@ def background() -> None:
 def main() -> None:
     args = sys.argv[1:]
     if args == ["init-path"]:
-        print(Path(__file__).with_name("zrb_init.py"))
-        return
+        # The variable carries the prefix zrb runs under: a white-labeled zrb reads
+        # `<its prefix>_INIT_MODULES`, and `ZRB_INIT_MODULES` would never be read.
+        variable = f"{config.prefix()}_INIT_MODULES"
+        print(
+            "zrb-board: `init-path` is gone. Load this package as an init module instead:\n"
+            f'  export {variable}="${{{variable}:+${variable},}}board.zrb_init"',
+            file=sys.stderr,
+        )
+        raise SystemExit(2)
     if args in (["-V"], ["--version"]):
         print(installed_version())
         return

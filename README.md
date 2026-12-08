@@ -113,11 +113,26 @@ zrb-board stop      # stops that pid cleanly
 
 ## The agent's tools
 
-Register with zrb via:
+Install it into the environment zrb runs from, then name the module there:
 
 ```sh
-export ZRB_INIT_SCRIPTS="$ZRB_INIT_SCRIPTS:$(zrb-board init-path)"
+pipx inject --include-apps zrb zrb-board   # if zrb came from pipx
+# pip install zrb-board                    # if zrb came from pip, in that same venv
+
+export ZRB_INIT_MODULES="${ZRB_INIT_MODULES:+$ZRB_INIT_MODULES,}board.zrb_init"
 ```
+
+`--include-apps` is what links the `zrb-board` command beside `zrb` — the canvas server;
+plain `pipx inject` installs the package and links no command. A white-labeled zrb reads
+`<its prefix>_INIT_MODULES` (`_ZRB_ENV_PREFIX` names it), so replace `ZRB` above when it is
+set. A `pipx install zrb-board` on its own is not enough for the zrb side either: zrb
+imports `board.zrb_init`, and its environment cannot see a package installed into another.
+If a profile line still exports `ZRB_INIT_SCRIPTS=...board/zrb_init.py`, remove it first:
+with both, the module loads twice and the seven tools register twice.
+
+`zrb-board init-path` is gone: the profile names the module, and nothing loads the file by
+path any more. A profile still carrying `$(zrb-board init-path)` captures an empty string and
+prints the warning in your terminal.
 
 Seven auto-approved tools in `src/board/tools.py`:
 
