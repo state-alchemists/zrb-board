@@ -116,13 +116,15 @@ zrb-board stop      # stops that pid cleanly
 Install it into the environment zrb runs from, then name the module there:
 
 ```sh
-pipx inject zrb zrb-board      # if zrb came from pipx
-# pip install zrb-board        # if zrb came from pip, in that same venv
+pipx inject --include-apps zrb zrb-board   # if zrb came from pipx
+# pip install zrb-board                    # if zrb came from pip, in that same venv
 
 export ZRB_INIT_MODULES="${ZRB_INIT_MODULES:+$ZRB_INIT_MODULES,}board.zrb_init"
 ```
 
-A `pipx install zrb-board` on its own is not enough for the zrb side: zrb imports
+`--include-apps` is what links the `zrb-board` command beside `zrb` — the canvas server, and
+`zrb-board mcp`; plain `pipx inject` installs the package and links no command. A
+`pipx install zrb-board` on its own is not enough for the zrb side either: zrb imports
 `board.zrb_init`, and its environment cannot see a package installed into another. If a
 profile line still exports `ZRB_INIT_SCRIPTS=...board/zrb_init.py`, remove it first: with
 both, the module loads twice and the seven tools register twice.
