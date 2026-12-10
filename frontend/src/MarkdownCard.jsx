@@ -163,6 +163,11 @@ export default function MarkdownCard({
         startOnLoad: false,
         securityLevel: "strict",
         theme: theme === "dark" ? "dark" : "default",
+        // Load-bearing: with HTML labels every node's text lives in a
+        // <span> inside <foreignObject>, and the SVG sanitizer below
+        // (SVG + HTML DOMPurify profiles) drops those spans, leaving the
+        // boxes empty. SVG <text> labels survive the same sanitizer.
+        htmlLabels: false,
       });
 
       const slots = bodyRef.current.querySelectorAll("[data-mermaid-idx]");
