@@ -82,8 +82,8 @@ Every setting is `$ZRB_BOARD_<NAME>` (with `ZRB` read from `_ZRB_ENV_PREFIX`):
 | `ZRB_BOARD_AGENT_NAME` | `agent` | display & author name for the agent (also falls back to `BOARD_AUTHOR`) |
 | `ZRB_BOARD_USER_NAME` | `user` | author name recorded for browser edits |
 | `ZRB_BOARD_NUDGE` | unset — off | `1` lets a canvas nudge start a chat turn automatically |
-| `ZRB_BOARD_NUDGE_EVERY` | `15` | seconds between trigger checks |
-| `ZRB_BOARD_NUDGE_SETTLE` | `30` | seconds of quiet before a nudge starts a turn |
+| `ZRB_BOARD_NUDGE_EVERY` | `5` | seconds between trigger checks |
+| `ZRB_BOARD_NUDGE_SETTLE` | `10` | seconds of quiet before a nudge starts a turn |
 
 ## Run it in the background
 

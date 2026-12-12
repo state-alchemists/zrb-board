@@ -88,7 +88,8 @@ appear live on the open canvas without resetting your camera or clobbering concu
 ## 6. Settle-debounced nudge trigger
 
 `src/board/nudge.py` preserves six core guarantees: off unless `ZRB_BOARD_NUDGE=1`, waits
-`ZRB_BOARD_NUDGE_SETTLE` seconds (30s) after the newest mark, claims one mark at a time
+`ZRB_BOARD_NUDGE_SETTLE` seconds (10s) after the newest mark while looking at the inbox every
+`ZRB_BOARD_NUDGE_EVERY` seconds (5s), claims one mark at a time
 under an advisory file lock (`daemon.only_one`), leases claims for 10 minutes so crashes
 retry instead of dropping marks, identifies marks by content hash, and reads
 `.board/inbox.md` directly from disk.

@@ -20,8 +20,8 @@ Every setting is `$<prefix>_BOARD_<NAME>`:
     HOST          the address to bind — 127.0.0.1 by default, because this is a desk
     PORT          8765 by default
     NUDGE         `1` lets a canvas mark start a turn on its own; off by default
-    NUDGE_EVERY   seconds between looks at the inbox, 15 by default
-    NUDGE_SETTLE  seconds of no new marks before a turn starts, 30 by default
+    NUDGE_EVERY   seconds between looks at the inbox, 5 by default
+    NUDGE_SETTLE  seconds of no new marks before a turn starts, 10 by default
 """
 
 from __future__ import annotations
@@ -34,8 +34,8 @@ DEFAULT_PREFIX = "ZRB"
 DEFAULT_HOME = "~/.zrb/board"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
-DEFAULT_NUDGE_EVERY = 15.0
-DEFAULT_NUDGE_SETTLE = 30.0
+DEFAULT_NUDGE_EVERY = 5.0
+DEFAULT_NUDGE_SETTLE = 10.0
 DEFAULT_AGENT_NAME = "agent"
 DEFAULT_USER_NAME = "user"
 

@@ -5,7 +5,7 @@ or sticky note nudged in the browser wakes the agent without typing in chat.
 
 Six invariants this module preserves:
 - Off unless `ZRB_BOARD_NUDGE` is set.
-- Waits until no new mark has arrived for `ZRB_BOARD_NUDGE_SETTLE` seconds (default 30s).
+- Waits until no new mark has arrived for `ZRB_BOARD_NUDGE_SETTLE` seconds (default 10s).
 - Claims one mark at a time in `.board/nudge.json`, right before yielding its turn.
 - Claims are leases (10-minute TTL), never tombstones.
 - Claim read-modify-write runs under `daemon.only_one` file lock across multiple chats.
