@@ -10,8 +10,16 @@ from urllib.parse import urlparse
 
 import requests
 from zrb import AnyContext, CmdTask, LLMTask, StrInput, Tpl, cli, make_task
-from zrb.llm.tool import read_file as read_file_tool
-from zrb.llm.tool import run_shell_command as run_shell_command_tool
+
+try:  # zrb 4.x moved the shipped tools under zrb.llm.capabilities.tool
+    from zrb.llm.capabilities.tool.file import read_file as read_file_tool
+    from zrb.llm.capabilities.tool.shell import (
+        run_shell_command as run_shell_command_tool,
+    )
+except ImportError:  # zrb 3.x keeps both in zrb.llm.tool, which CI pins
+    from zrb.llm.tool import read_file as read_file_tool
+    from zrb.llm.tool import run_shell_command as run_shell_command_tool
+
 from zrb.util.file import read_file
 
 git_diff = CmdTask(
