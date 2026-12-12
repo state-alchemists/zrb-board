@@ -106,6 +106,9 @@ zrb-board stop      # stops that pid cleanly
 - **Live sync:** when the agent patches the board, new nodes, stickies, and arrows appear live
   on your open canvas via Server-Sent Events (`/api/boards/{name}/stream`) without losing
   your zoom/pan or concurrent edits.
+- **Rename a board (`✎` beside the board switcher):** type the new title and press `Enter`
+  (`Escape` cancels). The title is part of the board's revision, so the agent's next `BoardMap`
+  reads it; the board's name — its URL and its file — stays as it was.
 - **Nudge (`✦ Nudge` or `Cmd+Shift+Enter`):** select elements (or a frame) and send a
   nudge with an optional message. When your selection includes pasted images or freehand
   sketches, **Attach composited PNG snapshot** is automatically checked so the agent receives a

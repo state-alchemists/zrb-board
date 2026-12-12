@@ -65,6 +65,10 @@ export default function CanvasView({ name, onBack, onOpen }) {
   const [toast, setToast] = useState("");
   const [editingCardId, setEditingCardId] = useState(null);
 
+  // Rename: the title field replaces the board switcher while it is open.
+  const [renaming, setRenaming] = useState(false);
+  const [draftTitle, setDraftTitle] = useState("");
+
   // Ask Tara popover state
   const [nudgeOpen, setNudgeOpen] = useState(false);
   const [nudgeMsg, setNudgeMsg] = useState("");
@@ -86,6 +90,9 @@ export default function CanvasView({ name, onBack, onOpen }) {
   const inFlightSaveRef = useRef(null);
   const pendingSaveRef = useRef(false);
   const toastTimerRef = useRef(null);
+  // One press of Enter, or one click away, renames once: the field closes either
+  // way, and a blur that follows a handled commit must not rename a second time.
+  const renameHandledRef = useRef(false);
 
   const showToast = useCallback((msg) => {
     setToast(msg);
@@ -312,6 +319,43 @@ export default function CanvasView({ name, onBack, onOpen }) {
 
     return () => es.close();
   }, [name, userName, initialData, showToast]);
+
+  // A rename is a patch op, the same one BoardPatch sends: the board's title lives
+  // beside its elements, so the canvas saves the scene first and then renames.
+  const commitRename = useCallback(async () => {
+    if (renameHandledRef.current) return;
+    renameHandledRef.current = true;
+    const next = draftTitle.trim();
+    setRenaming(false);
+    if (!next || next === title) return;
+    try {
+      const savedOk = await flushSave({ strict: true });
+      if (!savedOk) return;
+      const res = await fetch(`/api/boards/${encodeURIComponent(name)}/patch`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ops: [{ op: "rename", title: next }],
+          actor: userName,
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.detail || `Rename failed (${res.status})`);
+      // The title is part of the revision, so the board's rev moves here; adopting
+      // it now keeps the save dot and the next PUT describing the board as it is.
+      if (body.rev) {
+        revRef.current = body.rev;
+        setRev(body.rev);
+      }
+      setTitle(next);
+      setAllBoards((prev) =>
+        prev.map((b) => (b.name === name ? { ...b, title: next } : b)),
+      );
+      showToast(`Renamed to "${next}"`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  }, [draftTitle, title, name, userName, flushSave, showToast]);
 
   const handleChange = useCallback(
     (elements, appState, files) => {
@@ -549,25 +593,62 @@ export default function CanvasView({ name, onBack, onOpen }) {
             >
               ←
             </button>
-            <select
-              className="board-select"
-              value={name}
-              aria-label="Switch board"
-              onChange={(e) => {
-                if (e.target.value && e.target.value !== name) {
-                  onOpen(e.target.value);
-                }
-              }}
-            >
-              {allBoards.map((b) => (
-                <option key={b.name} value={b.name}>
-                  {b.title}
-                </option>
-              ))}
-              {!allBoards.some((b) => b.name === name) && (
-                <option value={name}>{title}</option>
-              )}
-            </select>
+            {renaming ? (
+              <input
+                type="text"
+                className="board-select board-rename-input"
+                aria-label="Board title"
+                autoFocus
+                value={draftTitle}
+                onChange={(e) => setDraftTitle(e.target.value)}
+                onBlur={commitRename}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    commitRename();
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    renameHandledRef.current = true;
+                    setRenaming(false);
+                  }
+                }}
+              />
+            ) : (
+              <>
+                <select
+                  className="board-select"
+                  value={name}
+                  aria-label="Switch board"
+                  onChange={(e) => {
+                    if (e.target.value && e.target.value !== name) {
+                      onOpen(e.target.value);
+                    }
+                  }}
+                >
+                  {allBoards.map((b) => (
+                    <option key={b.name} value={b.name}>
+                      {b.title}
+                    </option>
+                  ))}
+                  {!allBoards.some((b) => b.name === name) && (
+                    <option value={name}>{title}</option>
+                  )}
+                </select>
+                <button
+                  type="button"
+                  className="topbar-btn topbar-btn--icon"
+                  onClick={() => {
+                    renameHandledRef.current = false;
+                    setDraftTitle(title);
+                    setRenaming(true);
+                  }}
+                  title={`Rename this board (now "${title}")`}
+                  aria-label="Rename board"
+                >
+                  ✎
+                </button>
+              </>
+            )}
             <span
               className={`save-dot save-dot--${saveState}`}
               title={

@@ -293,6 +293,14 @@ body,
   text-overflow: ellipsis;
 }
 
+/* The rename field takes the switcher's place, wide enough to read a title. */
+.board-rename-input {
+  width: 220px;
+  max-width: 40vw;
+  border-color: #6741d9;
+  outline: none;
+}
+
 .save-dot {
   width: 9px;
   height: 9px;
