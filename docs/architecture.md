@@ -44,6 +44,10 @@ Markdown cards as standard Excalidraw `embeddable` elements (`customData.kind = 
   `mermaid` (`securityLevel: "strict"`) matching Excalidraw's light/dark theme.
 - Checkboxes toggle `[ ]` ↔ `[x]` directly in preview mode and auto-save, while inline
   Edit mode isolates keyboard shortcuts from Excalidraw.
+- **Read** opens the card's compiled HTML in a dialog portalled onto `document.body` at a fixed
+  980 px, outside the canvas transform, reusing the card's own `useMermaidRender` pass. That
+  separation is what lets a card be a small tile: the canvas shows a title and a hint of the
+  body, and the reader shows the text at a size a person can actually read.
 - Because raw Markdown source lives in `customData.markdown`, the agent reads tables,
   checklists, and Mermaid diagrams losslessly via `BoardZoom` with zero OCR.
 
