@@ -607,7 +607,10 @@ body,
   text-decoration: underline;
 }
 
-.md-card.is-dark .md-card-prose a {
+/* The reader is portalled onto document.body, so it is not a descendant of
+   .md-card. Every dark prose rule names both containers. */
+.md-card.is-dark .md-card-prose a,
+.md-reader.is-dark .md-card-prose a {
   color: #74c0fc;
 }
 
@@ -620,7 +623,8 @@ body,
   border-radius: 0 6px 6px 0;
 }
 
-.md-card.is-dark .md-card-prose blockquote {
+.md-card.is-dark .md-card-prose blockquote,
+.md-reader.is-dark .md-card-prose blockquote {
   color: #adb5bd;
   background: rgba(177, 151, 252, 0.08);
 }
@@ -633,7 +637,8 @@ body,
   background: rgba(15, 23, 42, 0.06);
 }
 
-.md-card.is-dark .md-card-prose code {
+.md-card.is-dark .md-card-prose code,
+.md-reader.is-dark .md-card-prose code {
   background: rgba(255, 255, 255, 0.1);
 }
 
@@ -647,7 +652,8 @@ body,
   line-height: 1.45;
 }
 
-.md-card.is-dark .md-card-prose pre {
+.md-card.is-dark .md-card-prose pre,
+.md-reader.is-dark .md-card-prose pre {
   background: #141418;
   border-color: rgba(255, 255, 255, 0.09);
 }
@@ -683,15 +689,19 @@ body,
 }
 
 .md-card.is-dark .md-card-prose th,
-.md-card.is-dark .md-card-prose td {
+.md-card.is-dark .md-card-prose td,
+.md-reader.is-dark .md-card-prose th,
+.md-reader.is-dark .md-card-prose td {
   border-color: #343740;
 }
 
-.md-card.is-dark .md-card-prose th {
+.md-card.is-dark .md-card-prose th,
+.md-reader.is-dark .md-card-prose th {
   background: rgba(255, 255, 255, 0.06);
 }
 
-.md-card.is-dark .md-card-prose tbody tr:nth-child(even) {
+.md-card.is-dark .md-card-prose tbody tr:nth-child(even),
+.md-reader.is-dark .md-card-prose tbody tr:nth-child(even) {
   background: rgba(255, 255, 255, 0.025);
 }
 
@@ -701,7 +711,8 @@ body,
   margin: 0.8em 0;
 }
 
-.md-card.is-dark .md-card-prose hr {
+.md-card.is-dark .md-card-prose hr,
+.md-reader.is-dark .md-card-prose hr {
   border-top-color: rgba(255, 255, 255, 0.12);
 }
 
@@ -717,7 +728,8 @@ body,
   overflow-x: auto;
 }
 
-.md-card.is-dark .md-mermaid-slot {
+.md-card.is-dark .md-mermaid-slot,
+.md-reader.is-dark .md-mermaid-slot {
   background: rgba(255, 255, 255, 0.03);
   border-color: rgba(255, 255, 255, 0.08);
   color: #adb5bd;
@@ -737,7 +749,8 @@ body,
   white-space: pre-wrap;
 }
 
-.md-card.is-dark .md-mermaid-slot.is-error {
+.md-card.is-dark .md-mermaid-slot.is-error,
+.md-reader.is-dark .md-mermaid-slot.is-error {
   color: #ffa8a8;
   background: rgba(224, 49, 49, 0.14);
   border-color: rgba(224, 49, 49, 0.35);

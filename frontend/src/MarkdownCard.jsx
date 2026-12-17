@@ -472,7 +472,11 @@ export default function MarkdownCard({
                   Close
                 </button>
               </div>
-              <div className="md-reader-body" ref={readerBodyRef}>
+              <div
+                className="md-reader-body"
+                ref={readerBodyRef}
+                onClick={handleBodyClick}
+              >
                 <div
                   className="md-card-prose"
                   dangerouslySetInnerHTML={{ __html: html }}
