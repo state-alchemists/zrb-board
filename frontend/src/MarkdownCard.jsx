@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import DOMPurify from "dompurify";
 import { Marked } from "marked";
 import { toggleMarkdownCheckbox } from "./helpers.js";
@@ -105,6 +106,65 @@ function stopCanvasShortcut(e) {
   e.stopPropagation();
 }
 
+// Render every ```mermaid slot inside a container. Shared by the card preview
+// and the reader dialog: both show the same compiled HTML, so both need the
+// same pass over the placeholders.
+function useMermaidRender({ containerRef, blocks, html, theme, elementId, active }) {
+  useEffect(() => {
+    if (!active || blocks.length === 0 || !containerRef.current) return;
+    let cancelled = false;
+
+    async function renderDiagrams() {
+      const mermaid = await loadMermaid();
+      if (cancelled || !containerRef.current) return;
+      mermaid.initialize({
+        startOnLoad: false,
+        securityLevel: "strict",
+        theme: theme === "dark" ? "dark" : "default",
+        // Load-bearing: with HTML labels every node's text lives in a
+        // <span> inside <foreignObject>, and the SVG sanitizer below
+        // (SVG + HTML DOMPurify profiles) drops those spans, leaving the
+        // boxes empty. SVG <text> labels survive the same sanitizer.
+        htmlLabels: false,
+      });
+
+      const slots = containerRef.current.querySelectorAll("[data-mermaid-idx]");
+      for (const slot of slots) {
+        if (cancelled) return;
+        const idx = Number(slot.getAttribute("data-mermaid-idx"));
+        const code = blocks[idx];
+        if (typeof code !== "string") continue;
+
+        mermaidRenderSeq += 1;
+        const safeElem = String(elementId || "card").replace(/[^a-zA-Z0-9_-]/g, "");
+        const svgId = `zrb_mmd_${safeElem}_${idx}_${mermaidRenderSeq}`;
+        try {
+          const { svg } = await mermaid.render(svgId, code);
+          if (cancelled) return;
+          const safeSvg = DOMPurify.sanitize(svg, {
+            USE_PROFILES: { svg: true, svgFilters: true, html: true },
+            ADD_TAGS: ["style", "foreignObject"],
+            FORBID_TAGS: ["script", "iframe", "object", "embed"],
+          });
+          slot.classList.remove("is-error");
+          slot.classList.add("is-rendered");
+          slot.innerHTML = safeSvg;
+        } catch (err) {
+          if (cancelled) return;
+          slot.classList.remove("is-rendered");
+          slot.classList.add("is-error");
+          slot.textContent = `Mermaid syntax error: ${err?.message || String(err)}`;
+        }
+      }
+    }
+
+    renderDiagrams();
+    return () => {
+      cancelled = true;
+    };
+  }, [active, blocks, html, theme, elementId, containerRef]);
+}
+
 export default function MarkdownCard({
   element,
   theme = "light",
@@ -119,8 +179,27 @@ export default function MarkdownCard({
   const [editing, setEditing] = useState(Boolean(startEditing));
   const [draftTitle, setDraftTitle] = useState(title);
   const [draftMarkdown, setDraftMarkdown] = useState(markdown);
+  const [reading, setReading] = useState(false);
   const bodyRef = useRef(null);
+  const readerBodyRef = useRef(null);
   const textareaRef = useRef(null);
+
+  const closeReader = useCallback(() => setReading(false), []);
+
+  // Escape closes the reader. Capture phase and stopPropagation so the
+  // Excalidraw canvas does not also act on the key.
+  useEffect(() => {
+    if (!reading) return undefined;
+    function onKeyDown(e) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setReading(false);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [reading]);
 
   // Open in edit mode when newly created via toolbar button.
   useEffect(() => {
@@ -151,60 +230,22 @@ export default function MarkdownCard({
     [markdown],
   );
 
-  // Render any ```mermaid blocks inside the sanitized preview DOM.
-  useEffect(() => {
-    if (editing || mermaidBlocks.length === 0 || !bodyRef.current) return;
-    let cancelled = false;
-
-    async function renderDiagrams() {
-      const mermaid = await loadMermaid();
-      if (cancelled || !bodyRef.current) return;
-      mermaid.initialize({
-        startOnLoad: false,
-        securityLevel: "strict",
-        theme: theme === "dark" ? "dark" : "default",
-        // Load-bearing: with HTML labels every node's text lives in a
-        // <span> inside <foreignObject>, and the SVG sanitizer below
-        // (SVG + HTML DOMPurify profiles) drops those spans, leaving the
-        // boxes empty. SVG <text> labels survive the same sanitizer.
-        htmlLabels: false,
-      });
-
-      const slots = bodyRef.current.querySelectorAll("[data-mermaid-idx]");
-      for (const slot of slots) {
-        if (cancelled) return;
-        const idx = Number(slot.getAttribute("data-mermaid-idx"));
-        const code = mermaidBlocks[idx];
-        if (typeof code !== "string") continue;
-
-        mermaidRenderSeq += 1;
-        const safeElem = String(element.id || "card").replace(/[^a-zA-Z0-9_-]/g, "");
-        const svgId = `zrb_mmd_${safeElem}_${idx}_${mermaidRenderSeq}`;
-        try {
-          const { svg } = await mermaid.render(svgId, code);
-          if (cancelled) return;
-          const safeSvg = DOMPurify.sanitize(svg, {
-            USE_PROFILES: { svg: true, svgFilters: true, html: true },
-            ADD_TAGS: ["style", "foreignObject"],
-            FORBID_TAGS: ["script", "iframe", "object", "embed"],
-          });
-          slot.classList.remove("is-error");
-          slot.classList.add("is-rendered");
-          slot.innerHTML = safeSvg;
-        } catch (err) {
-          if (cancelled) return;
-          slot.classList.remove("is-rendered");
-          slot.classList.add("is-error");
-          slot.textContent = `Mermaid syntax error: ${err?.message || String(err)}`;
-        }
-      }
-    }
-
-    renderDiagrams();
-    return () => {
-      cancelled = true;
-    };
-  }, [editing, html, mermaidBlocks, theme, element.id]);
+  useMermaidRender({
+    containerRef: bodyRef,
+    blocks: mermaidBlocks,
+    html,
+    theme,
+    elementId: element.id,
+    active: !editing,
+  });
+  useMermaidRender({
+    containerRef: readerBodyRef,
+    blocks: mermaidBlocks,
+    html,
+    theme,
+    elementId: `${element.id}-reader`,
+    active: reading,
+  });
 
   function commitEdit() {
     const cleanTitle = draftTitle.trim();
@@ -336,18 +377,31 @@ export default function MarkdownCard({
               </button>
             </>
           ) : (
-            <button
-              type="button"
-              className="md-card-btn"
-              onClick={(e) => {
-                e.stopPropagation();
-                setDraftTitle(title);
-                setDraftMarkdown(markdown);
-                setEditing(true);
-              }}
-            >
-              Edit
-            </button>
+            <>
+              <button
+                type="button"
+                className="md-card-btn"
+                title="Read this card full width"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setReading(true);
+                }}
+              >
+                Read
+              </button>
+              <button
+                type="button"
+                className="md-card-btn"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setDraftTitle(title);
+                  setDraftMarkdown(markdown);
+                  setEditing(true);
+                }}
+              >
+                Edit
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -392,6 +446,46 @@ export default function MarkdownCard({
           )}
         </div>
       )}
+      {reading &&
+        createPortal(
+          <div
+            className="md-reader-overlay"
+            role="presentation"
+            onClick={closeReader}
+          >
+            <div
+              className={`md-reader ${isDark ? "is-dark" : ""}`}
+              role="dialog"
+              aria-modal="true"
+              aria-label={title || "Markdown"}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="md-reader-header">
+                <span className="md-card-badge">MD</span>
+                <h2 className="md-reader-title">{title || "Markdown"}</h2>
+                <button
+                  type="button"
+                  className="md-card-btn"
+                  onClick={closeReader}
+                  title="Close (Esc)"
+                >
+                  Close
+                </button>
+              </div>
+              <div
+                className="md-reader-body"
+                ref={readerBodyRef}
+                onClick={handleBodyClick}
+              >
+                <div
+                  className="md-card-prose"
+                  dangerouslySetInnerHTML={{ __html: html }}
+                />
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

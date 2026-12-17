@@ -100,6 +100,8 @@ zrb-board stop      # stops that pid cleanly
 - **Rich Markdown cards (`+ MD`):** embed editable Markdown cards directly on the canvas with
   GFM tables, interactive clickable checklists (`- [ ]` / `- [x]`), syntax-formatted code blocks,
   and live ` ```mermaid ` diagrams — draggable, resizable, and connectable with Excalidraw arrows.
+  **Read** on a card opens the same Markdown full width in a dialog (`Esc` closes it), so a card
+  can stay small on the canvas and still be readable.
 - **Paste images (`Cmd+V` / drag-and-drop):** pasted images are automatically uploaded to
   `~/.zrb/board/assets/<hash>.<ext>` so scene files stay small and diffable. You can draw
   arrows, circles, and sticky notes directly over pasted screenshots.

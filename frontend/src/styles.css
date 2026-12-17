@@ -607,7 +607,10 @@ body,
   text-decoration: underline;
 }
 
-.md-card.is-dark .md-card-prose a {
+/* The reader is portalled onto document.body, so it is not a descendant of
+   .md-card. Every dark prose rule names both containers. */
+.md-card.is-dark .md-card-prose a,
+.md-reader.is-dark .md-card-prose a {
   color: #74c0fc;
 }
 
@@ -620,7 +623,8 @@ body,
   border-radius: 0 6px 6px 0;
 }
 
-.md-card.is-dark .md-card-prose blockquote {
+.md-card.is-dark .md-card-prose blockquote,
+.md-reader.is-dark .md-card-prose blockquote {
   color: #adb5bd;
   background: rgba(177, 151, 252, 0.08);
 }
@@ -633,7 +637,8 @@ body,
   background: rgba(15, 23, 42, 0.06);
 }
 
-.md-card.is-dark .md-card-prose code {
+.md-card.is-dark .md-card-prose code,
+.md-reader.is-dark .md-card-prose code {
   background: rgba(255, 255, 255, 0.1);
 }
 
@@ -647,7 +652,8 @@ body,
   line-height: 1.45;
 }
 
-.md-card.is-dark .md-card-prose pre {
+.md-card.is-dark .md-card-prose pre,
+.md-reader.is-dark .md-card-prose pre {
   background: #141418;
   border-color: rgba(255, 255, 255, 0.09);
 }
@@ -683,15 +689,19 @@ body,
 }
 
 .md-card.is-dark .md-card-prose th,
-.md-card.is-dark .md-card-prose td {
+.md-card.is-dark .md-card-prose td,
+.md-reader.is-dark .md-card-prose th,
+.md-reader.is-dark .md-card-prose td {
   border-color: #343740;
 }
 
-.md-card.is-dark .md-card-prose th {
+.md-card.is-dark .md-card-prose th,
+.md-reader.is-dark .md-card-prose th {
   background: rgba(255, 255, 255, 0.06);
 }
 
-.md-card.is-dark .md-card-prose tbody tr:nth-child(even) {
+.md-card.is-dark .md-card-prose tbody tr:nth-child(even),
+.md-reader.is-dark .md-card-prose tbody tr:nth-child(even) {
   background: rgba(255, 255, 255, 0.025);
 }
 
@@ -701,7 +711,8 @@ body,
   margin: 0.8em 0;
 }
 
-.md-card.is-dark .md-card-prose hr {
+.md-card.is-dark .md-card-prose hr,
+.md-reader.is-dark .md-card-prose hr {
   border-top-color: rgba(255, 255, 255, 0.12);
 }
 
@@ -717,7 +728,8 @@ body,
   overflow-x: auto;
 }
 
-.md-card.is-dark .md-mermaid-slot {
+.md-card.is-dark .md-mermaid-slot,
+.md-reader.is-dark .md-mermaid-slot {
   background: rgba(255, 255, 255, 0.03);
   border-color: rgba(255, 255, 255, 0.08);
   color: #adb5bd;
@@ -737,7 +749,8 @@ body,
   white-space: pre-wrap;
 }
 
-.md-card.is-dark .md-mermaid-slot.is-error {
+.md-card.is-dark .md-mermaid-slot.is-error,
+.md-reader.is-dark .md-mermaid-slot.is-error {
   color: #ffa8a8;
   background: rgba(224, 49, 49, 0.14);
   border-color: rgba(224, 49, 49, 0.35);
@@ -786,4 +799,80 @@ body,
 
 .md-card.is-dark .md-card-editor-hint {
   color: #8b949e;
+}
+
+/* ---- Card reader -------------------------------------------------------
+   Cards have to stay small to keep a board navigable, which makes their
+   body unreadable at canvas zoom. The reader shows the same compiled
+   Markdown full width in a portal on document.body, so the card can be a
+   tile and the text still readable. */
+
+.md-reader-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+  background: rgba(15, 17, 22, 0.55);
+  backdrop-filter: blur(2px);
+}
+
+.md-reader {
+  display: flex;
+  flex-direction: column;
+  width: min(980px, 100%);
+  max-height: 100%;
+  border: 1px solid #d7dbe0;
+  border-radius: 12px;
+  background: #ffffff;
+  box-shadow: 0 24px 64px rgba(15, 17, 22, 0.35);
+  overflow: hidden;
+}
+
+.md-reader.is-dark {
+  border-color: #3a3d45;
+  background: #1e1f24;
+  color: #e6edf3;
+}
+
+.md-reader-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid #e6e8eb;
+  flex-shrink: 0;
+}
+
+.md-reader.is-dark .md-reader-header {
+  border-bottom-color: #2f323a;
+}
+
+.md-reader-title {
+  flex: 1;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.md-reader-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 20px 28px 28px;
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.md-reader-body .md-card-prose {
+  font-size: 15px;
+}
+
+.md-reader-body .md-card-prose table {
+  width: 100%;
 }
