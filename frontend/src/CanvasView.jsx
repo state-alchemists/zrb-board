@@ -11,6 +11,7 @@ import {
   isMarkdownCardElement,
   isMarkdownEmbedLink,
   partitionFiles,
+  planPostSaveSync,
   reconcileElements,
   sceneSignature,
   selectionContext,
@@ -231,23 +232,44 @@ export default function CanvasView({ name, onBack, onOpen }) {
                 delete uploadedCacheRef.current[fid];
               }
             }
-            revRef.current = saved.rev;
-            setRev(saved.rev);
-            lastSigRef.current = sig;
-            setSaveState("saved");
+            const missingFiles = {};
+            for (const [fid, meta] of Object.entries(saved.files || {})) {
+              if (!uploadedCacheRef.current[fid]) {
+                missingFiles[fid] = meta;
+              }
+            }
+            if (Object.keys(missingFiles).length > 0) {
+              const { hydrated, cache } = await hydrateFiles(missingFiles);
+              uploadedCacheRef.current = { ...uploadedCacheRef.current, ...cache };
+              api.addFiles(Object.values(hydrated));
+            }
+
+            const plan = planPostSaveSync({
+              sentElements: elements,
+              sentAppState: appState,
+              savedElements: saved.elements,
+              currentElements: api.getSceneElementsIncludingDeleted(),
+              currentAppState: api.getAppState(),
+            });
+            if (plan.adoptRev) {
+              revRef.current = saved.rev;
+              setRev(saved.rev);
+            }
+            lastSigRef.current = plan.nextSig;
+            if (plan.applyElements) {
+              api.updateScene({ elements: plan.applyElements });
+            }
+            if (!plan.needsFollowUpSave) {
+              setSaveState("saved");
+              if (!pendingSaveRef.current) {
+                return true;
+              }
+            }
           } catch (err) {
             setSaveState("error");
             showToast(err.message);
             if (strict) throw err;
             return false;
-          }
-
-          const latestSig = sceneSignature(
-            api.getSceneElementsIncludingDeleted(),
-            api.getAppState(),
-          );
-          if (!pendingSaveRef.current && latestSig === lastSigRef.current) {
-            return true;
           }
         }
       };

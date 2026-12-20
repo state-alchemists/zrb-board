@@ -184,6 +184,8 @@ export default function MarkdownCard({
   const [mode, setMode] = useState(null);
   const [draftTitle, setDraftTitle] = useState(title);
   const [draftMarkdown, setDraftMarkdown] = useState(markdown);
+  const [isDirty, setIsDirty] = useState(false);
+  const prevSavedRef = useRef({ title, markdown });
   const bodyRef = useRef(null);
   const dialogBodyRef = useRef(null);
   const textareaRef = useRef(null);
@@ -192,12 +194,18 @@ export default function MarkdownCard({
     (nextMode) => {
       setDraftTitle(title);
       setDraftMarkdown(markdown);
+      setIsDirty(false);
       setMode(nextMode);
     },
     [title, markdown],
   );
 
-  const closeDialog = useCallback(() => setMode(null), []);
+  const closeDialog = useCallback(() => {
+    setMode(null);
+    setIsDirty(false);
+    setDraftTitle(title);
+    setDraftMarkdown(markdown);
+  }, [title, markdown]);
   const isEditing = mode === DIALOG_EDIT;
 
   // A card created from the canvas menu opens straight into the editor.
@@ -208,13 +216,17 @@ export default function MarkdownCard({
     }
   }, [startEditing, element.id, openDialog, onClearStartEditing]);
 
-  // Keep the draft synced with external updates (e.g. an agent BoardPatch).
+  // Keep the draft synced with external updates (e.g. an agent BoardPatch)
+  // unless the user has unsaved edits in the dialog.
   useEffect(() => {
-    if (mode === null) {
+    const prev = prevSavedRef.current;
+    if (prev.title === title && prev.markdown === markdown) return;
+    prevSavedRef.current = { title, markdown };
+    if (!isDirty) {
       setDraftTitle(title);
       setDraftMarkdown(markdown);
     }
-  }, [title, markdown, mode]);
+  }, [title, markdown, isDirty]);
 
   useEffect(() => {
     if (!isEditing) return;
@@ -229,16 +241,20 @@ export default function MarkdownCard({
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        setMode(null);
+        closeDialog();
       }
     }
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [mode]);
+  }, [mode, closeDialog]);
 
   const saved = useMemo(() => compileMarkdown(markdown), [markdown]);
-  // Preview renders the draft, so switching tabs shows exactly what Done saves.
-  const draft = useMemo(() => compileMarkdown(draftMarkdown), [draftMarkdown]);
+  // Preview renders the current draft so switching from Edit shows what Done
+  // will save; read mode with no edits reuses the saved compilation.
+  const dialogPreview = useMemo(() => {
+    if (mode !== DIALOG_READ || draftMarkdown === markdown) return saved;
+    return compileMarkdown(draftMarkdown);
+  }, [mode, draftMarkdown, markdown, saved]);
 
   useMermaidRender({
     containerRef: bodyRef,
@@ -250,15 +266,17 @@ export default function MarkdownCard({
   });
   useMermaidRender({
     containerRef: dialogBodyRef,
-    blocks: isEditing ? draft.mermaidBlocks : saved.mermaidBlocks,
-    html: isEditing ? draft.html : saved.html,
+    blocks: dialogPreview.mermaidBlocks,
+    html: dialogPreview.html,
     theme,
     elementId: `${element.id}-dialog`,
-    active: mode !== null,
+    active: mode === DIALOG_READ,
   });
 
   function commitDraft() {
     const cleanTitle = draftTitle.trim();
+    setDraftTitle(cleanTitle);
+    setIsDirty(false);
     if (cleanTitle !== title || draftMarkdown !== markdown) {
       onUpdate?.(element.id, { title: cleanTitle, markdown: draftMarkdown });
     }
@@ -281,6 +299,25 @@ export default function MarkdownCard({
     }
   }
 
+  function handleDialogBodyClick(e) {
+    const target = e.target;
+    if (
+      target instanceof HTMLInputElement &&
+      target.type === "checkbox" &&
+      target.hasAttribute("data-checkbox-idx")
+    ) {
+      e.stopPropagation();
+      const idx = Number(target.getAttribute("data-checkbox-idx"));
+      const nextMd = toggleMarkdownCheckbox(draftMarkdown, idx);
+      if (nextMd !== draftMarkdown) {
+        setDraftMarkdown(nextMd);
+        if (!isDirty) {
+          onUpdate?.(element.id, { title, markdown: nextMd });
+        }
+      }
+    }
+  }
+
   function handleTextareaKeyDown(e) {
     e.stopPropagation();
     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
@@ -295,6 +332,7 @@ export default function MarkdownCard({
       const end = el.selectionEnd;
       const next = `${draftMarkdown.slice(0, start)}  ${draftMarkdown.slice(end)}`;
       setDraftMarkdown(next);
+      setIsDirty(true);
       requestAnimationFrame(() => {
         el.selectionStart = start + 2;
         el.selectionEnd = start + 2;
@@ -310,6 +348,9 @@ export default function MarkdownCard({
   }
 
   const isDark = theme === "dark";
+  const dialogTitle = draftTitle.trim() || "Markdown";
+  const hasDraftChanges =
+    isDirty && (draftTitle.trim() !== title || draftMarkdown !== markdown);
   const cardBg =
     !isDark && element.backgroundColor && element.backgroundColor !== "transparent"
       ? element.backgroundColor
@@ -382,7 +423,7 @@ export default function MarkdownCard({
               className={`md-reader ${isDark ? "is-dark" : ""}`}
               role="dialog"
               aria-modal="true"
-              aria-label={title || "Markdown"}
+              aria-label={dialogTitle}
               onClick={(e) => e.stopPropagation()}
             >
               <div className="md-reader-header">
@@ -392,7 +433,10 @@ export default function MarkdownCard({
                     type="text"
                     className="md-reader-title-input"
                     value={draftTitle}
-                    onChange={(e) => setDraftTitle(e.target.value)}
+                    onChange={(e) => {
+                      setDraftTitle(e.target.value);
+                      setIsDirty(true);
+                    }}
                     onKeyDown={(e) => {
                       e.stopPropagation();
                       if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
@@ -408,7 +452,7 @@ export default function MarkdownCard({
                     placeholder="Card title"
                   />
                 ) : (
-                  <h2 className="md-reader-title">{title || "Markdown"}</h2>
+                  <h2 className="md-reader-title">{dialogTitle}</h2>
                 )}
                 <div className="md-reader-toggle" role="tablist" aria-label="Card view">
                   <button
@@ -430,7 +474,7 @@ export default function MarkdownCard({
                     Edit
                   </button>
                 </div>
-                {isEditing && (
+                {(isEditing || hasDraftChanges) && (
                   <button
                     type="button"
                     className="md-card-btn is-primary"
@@ -456,7 +500,10 @@ export default function MarkdownCard({
                     ref={textareaRef}
                     className="md-reader-textarea"
                     value={draftMarkdown}
-                    onChange={(e) => setDraftMarkdown(e.target.value)}
+                    onChange={(e) => {
+                      setDraftMarkdown(e.target.value);
+                      setIsDirty(true);
+                    }}
                     onKeyDown={handleTextareaKeyDown}
                     onKeyUp={stopCanvasShortcut}
                     onCopy={stopCanvasShortcut}
@@ -472,12 +519,18 @@ export default function MarkdownCard({
                 <div
                   className="md-reader-body"
                   ref={dialogBodyRef}
-                  onClick={handleBodyClick}
+                  onClick={handleDialogBodyClick}
                 >
-                  <div
-                    className="md-card-prose"
-                    dangerouslySetInnerHTML={{ __html: saved.html }}
-                  />
+                  {draftMarkdown.trim() ? (
+                    <div
+                      className="md-card-prose"
+                      dangerouslySetInnerHTML={{ __html: dialogPreview.html }}
+                    />
+                  ) : (
+                    <div className="md-card-empty">
+                      Empty card — switch to Edit to add Markdown, tables, or Mermaid.
+                    </div>
+                  )}
                 </div>
               )}
             </div>

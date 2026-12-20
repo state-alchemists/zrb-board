@@ -34,6 +34,69 @@ export function sceneSignature(elements, appState) {
 }
 
 /**
+ * Decide how to reconcile the live canvas after a PUT /api/boards/{name} save.
+ *
+ * The backend may transform elements on save (for example re-anchoring arrows
+ * stranded by a frame drag, or merging concurrent updates). When no local edits
+ * happened while the request was in flight, apply the server's elements and
+ * derive the saved signature from them. When local edits occurred during the
+ * request, preserve them and run a follow-up save without advancing the
+ * revision past unapplied server changes.
+ */
+export function planPostSaveSync({
+  sentElements,
+  sentAppState,
+  savedElements,
+  currentElements,
+  currentAppState,
+}) {
+  const sentSig = sceneSignature(sentElements, sentAppState);
+  const currentSig = sceneSignature(currentElements, currentAppState);
+  const hasServerElements = Array.isArray(savedElements);
+  const savedSig = hasServerElements
+    ? sceneSignature(savedElements, sentAppState)
+    : sentSig;
+  const serverChangedElements =
+    hasServerElements &&
+    elementsSignature(savedElements) !== elementsSignature(sentElements);
+
+  if (hasServerElements && currentSig === savedSig) {
+    return {
+      applyElements: null,
+      adoptRev: true,
+      nextSig: savedSig,
+      needsFollowUpSave: false,
+    };
+  }
+
+  const hasLocalEdits = currentSig !== sentSig;
+  if (hasLocalEdits) {
+    return {
+      applyElements: null,
+      adoptRev: !serverChangedElements,
+      nextSig: serverChangedElements ? savedSig : sentSig,
+      needsFollowUpSave: true,
+    };
+  }
+
+  if (serverChangedElements) {
+    return {
+      applyElements: savedElements,
+      adoptRev: true,
+      nextSig: savedSig,
+      needsFollowUpSave: false,
+    };
+  }
+
+  return {
+    applyElements: null,
+    adoptRev: true,
+    nextSig: sentSig,
+    needsFollowUpSave: false,
+  };
+}
+
+/**
  * Reconcile local and remote Excalidraw element arrays per-element using
  * Excalidraw's (version, versionNonce) ordering.
  */
