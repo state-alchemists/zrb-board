@@ -24,6 +24,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterator
 
+from board.scene.anchors import reanchor_stranded_arrows
+
 NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 ASSET_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
 REV_LENGTH = 12
@@ -485,6 +487,10 @@ class Store:
                 merged_elements = reconcile_elements(current.elements, elements)
             else:
                 merged_elements = list(elements)
+
+            # A frame drag moves its cards without redrawing the arrows bound to
+            # them, so every save re-anchors the ones left behind.
+            merged_elements = reanchor_stranded_arrows(merged_elements)
 
             new_title = (title.strip() or current.title) if title is not None else current.title
             merged_state = {**current.app_state, **self._filter_app_state(app_state or {})}
