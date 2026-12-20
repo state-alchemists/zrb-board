@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Excalidraw,
+  MainMenu,
   exportToBlob,
   viewportCoordsToSceneCoords,
 } from "@excalidraw/excalidraw";
@@ -10,6 +11,7 @@ import {
   isMarkdownCardElement,
   isMarkdownEmbedLink,
   partitionFiles,
+  planPostSaveSync,
   reconcileElements,
   sceneSignature,
   selectionContext,
@@ -230,23 +232,44 @@ export default function CanvasView({ name, onBack, onOpen }) {
                 delete uploadedCacheRef.current[fid];
               }
             }
-            revRef.current = saved.rev;
-            setRev(saved.rev);
-            lastSigRef.current = sig;
-            setSaveState("saved");
+            const missingFiles = {};
+            for (const [fid, meta] of Object.entries(saved.files || {})) {
+              if (!uploadedCacheRef.current[fid]) {
+                missingFiles[fid] = meta;
+              }
+            }
+            if (Object.keys(missingFiles).length > 0) {
+              const { hydrated, cache } = await hydrateFiles(missingFiles);
+              uploadedCacheRef.current = { ...uploadedCacheRef.current, ...cache };
+              api.addFiles(Object.values(hydrated));
+            }
+
+            const plan = planPostSaveSync({
+              sentElements: elements,
+              sentAppState: appState,
+              savedElements: saved.elements,
+              currentElements: api.getSceneElementsIncludingDeleted(),
+              currentAppState: api.getAppState(),
+            });
+            if (plan.adoptRev) {
+              revRef.current = saved.rev;
+              setRev(saved.rev);
+            }
+            lastSigRef.current = plan.nextSig;
+            if (plan.applyElements) {
+              api.updateScene({ elements: plan.applyElements });
+            }
+            if (!plan.needsFollowUpSave) {
+              setSaveState("saved");
+              if (!pendingSaveRef.current) {
+                return true;
+              }
+            }
           } catch (err) {
             setSaveState("error");
             showToast(err.message);
             if (strict) throw err;
             return false;
-          }
-
-          const latestSig = sceneSignature(
-            api.getSceneElementsIncludingDeleted(),
-            api.getAppState(),
-          );
-          if (!pendingSaveRef.current && latestSig === lastSigRef.current) {
-            return true;
           }
         }
       };
@@ -662,14 +685,6 @@ export default function CanvasView({ name, onBack, onOpen }) {
             />
             <button
               type="button"
-              className="topbar-btn"
-              onClick={handleAddMarkdownCard}
-              title="Insert a rich Markdown card (tables, checklists, code, Mermaid)"
-            >
-              + MD
-            </button>
-            <button
-              type="button"
               className="topbar-btn topbar-btn--primary"
               onClick={openNudgePopover}
               title={`${nudgeTitle} about your selection or board (Cmd+Shift+Enter)`}
@@ -678,7 +693,16 @@ export default function CanvasView({ name, onBack, onOpen }) {
             </button>
           </div>
         )}
-      />
+      >
+        <MainMenu>
+          <MainMenu.Item
+            icon={<span aria-hidden="true">MD</span>}
+            onSelect={handleAddMarkdownCard}
+          >
+            Insert Markdown card
+          </MainMenu.Item>
+        </MainMenu>
+      </Excalidraw>
 
       {nudgeOpen && (
         <div className="nudge-backdrop" onClick={() => setNudgeOpen(false)}>

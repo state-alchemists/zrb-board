@@ -9,6 +9,7 @@ import {
   isMarkdownEmbedLink,
   parseRoute,
   partitionFiles,
+  planPostSaveSync,
   reconcileElements,
   sceneSignature,
   selectionContext,
@@ -128,4 +129,119 @@ test('markdown card helpers create, detect, and toggle GFM checkboxes cleanly', 
   const toggled1 = toggleMarkdownCheckbox(sample, 1);
   assert.ok(toggled1.includes('- [ ] First'));
   assert.ok(toggled1.includes('- [ ] Second'));
+});
+
+test('planPostSaveSync applies server-transformed elements when no local edits occurred', () => {
+  const appState = { viewBackgroundColor: '#ffffff', gridModeEnabled: false };
+  const sent = [
+    { id: 'left', version: 1, versionNonce: 1, isDeleted: false },
+    { id: 'right', version: 2, versionNonce: 2, isDeleted: false },
+    { id: 'arrow', version: 1, versionNonce: 3, isDeleted: false },
+  ];
+  const saved = [
+    sent[0],
+    sent[1],
+    { id: 'arrow', version: 2, versionNonce: 99, isDeleted: false },
+  ];
+
+  const plan = planPostSaveSync({
+    sentElements: sent,
+    sentAppState: appState,
+    savedElements: saved,
+    currentElements: sent,
+    currentAppState: appState,
+  });
+
+  assert.equal(plan.applyElements, saved);
+  assert.equal(plan.adoptRev, true);
+  assert.equal(plan.needsFollowUpSave, false);
+  assert.equal(plan.nextSig, sceneSignature(saved, appState));
+});
+
+test('planPostSaveSync avoids redundant updateScene when server elements match sent', () => {
+  const appState = { viewBackgroundColor: '#ffffff', gridModeEnabled: false };
+  const sent = [{ id: 'box', version: 1, versionNonce: 10, isDeleted: false }];
+
+  const plan = planPostSaveSync({
+    sentElements: sent,
+    sentAppState: appState,
+    savedElements: [{ ...sent[0] }],
+    currentElements: sent,
+    currentAppState: appState,
+  });
+
+  assert.equal(plan.applyElements, null);
+  assert.equal(plan.adoptRev, true);
+  assert.equal(plan.needsFollowUpSave, false);
+  assert.equal(plan.nextSig, sceneSignature(sent, appState));
+});
+
+test('planPostSaveSync retains local edits made during save and schedules a follow-up save', () => {
+  const appState = { viewBackgroundColor: '#ffffff', gridModeEnabled: false };
+  const sent = [
+    { id: 'left', version: 1, versionNonce: 1, isDeleted: false },
+    { id: 'arrow', version: 1, versionNonce: 3, isDeleted: false },
+  ];
+  const savedReanchored = [
+    sent[0],
+    { id: 'arrow', version: 2, versionNonce: 99, isDeleted: false },
+  ];
+  const newerLocal = [
+    { id: 'left', version: 2, versionNonce: 42, isDeleted: false },
+    sent[1],
+  ];
+
+  // When server also changed elements, do not overwrite local edits or advance rev past unapplied server state.
+  const conflictPlan = planPostSaveSync({
+    sentElements: sent,
+    sentAppState: appState,
+    savedElements: savedReanchored,
+    currentElements: newerLocal,
+    currentAppState: appState,
+  });
+  assert.equal(conflictPlan.applyElements, null);
+  assert.equal(conflictPlan.adoptRev, false);
+  assert.equal(conflictPlan.needsFollowUpSave, true);
+
+  // When server did not change elements, advance rev and follow up to save newer local edits.
+  const cleanPlan = planPostSaveSync({
+    sentElements: sent,
+    sentAppState: appState,
+    savedElements: sent,
+    currentElements: newerLocal,
+    currentAppState: appState,
+  });
+  assert.equal(cleanPlan.applyElements, null);
+  assert.equal(cleanPlan.adoptRev, true);
+  assert.equal(cleanPlan.needsFollowUpSave, true);
+
+  // Local appState edits (e.g. toggling grid) during save also trigger a follow-up save.
+  const appStatePlan = planPostSaveSync({
+    sentElements: sent,
+    sentAppState: appState,
+    savedElements: sent,
+    currentElements: sent,
+    currentAppState: { ...appState, gridModeEnabled: true },
+  });
+  assert.equal(appStatePlan.applyElements, null);
+  assert.equal(appStatePlan.needsFollowUpSave, true);
+});
+
+test('planPostSaveSync settles cleanly if SSE already applied the saved elements', () => {
+  const appState = { viewBackgroundColor: '#ffffff', gridModeEnabled: false };
+  const sent = [{ id: 'arrow', version: 1, versionNonce: 3, isDeleted: false }];
+  const saved = [{ id: 'arrow', version: 2, versionNonce: 99, isDeleted: false }];
+
+  const plan = planPostSaveSync({
+    sentElements: sent,
+    sentAppState: appState,
+    savedElements: saved,
+    currentElements: saved,
+    currentAppState: appState,
+  });
+
+  assert.equal(plan.applyElements, null);
+  assert.equal(plan.adoptRev, true);
+  assert.equal(plan.needsFollowUpSave, false);
+  assert.equal(plan.nextSig, sceneSignature(saved, appState));
 });

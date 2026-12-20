@@ -107,8 +107,8 @@ function stopCanvasShortcut(e) {
 }
 
 // Render every ```mermaid slot inside a container. Shared by the card preview
-// and the reader dialog: both show the same compiled HTML, so both need the
-// same pass over the placeholders.
+// and the dialog: both show the same compiled HTML, so both need the same pass
+// over the placeholders.
 function useMermaidRender({ containerRef, blocks, html, theme, elementId, active }) {
   useEffect(() => {
     if (!active || blocks.length === 0 || !containerRef.current) return;
@@ -165,6 +165,9 @@ function useMermaidRender({ containerRef, blocks, html, theme, elementId, active
   }, [active, blocks, html, theme, elementId, containerRef]);
 }
 
+const DIALOG_READ = "read";
+const DIALOG_EDIT = "edit";
+
 export default function MarkdownCard({
   element,
   theme = "light",
@@ -176,89 +179,108 @@ export default function MarkdownCard({
   const title = typeof custom.title === "string" ? custom.title : "";
   const markdown = typeof custom.markdown === "string" ? custom.markdown : "";
 
-  const [editing, setEditing] = useState(Boolean(startEditing));
+  // null = closed. Read and Edit are one dialog, so the card itself never grows
+  // an editor: the dialog is the room the text gets.
+  const [mode, setMode] = useState(null);
   const [draftTitle, setDraftTitle] = useState(title);
   const [draftMarkdown, setDraftMarkdown] = useState(markdown);
-  const [reading, setReading] = useState(false);
+  const [isDirty, setIsDirty] = useState(false);
+  const prevSavedRef = useRef({ title, markdown });
   const bodyRef = useRef(null);
-  const readerBodyRef = useRef(null);
+  const dialogBodyRef = useRef(null);
   const textareaRef = useRef(null);
 
-  const closeReader = useCallback(() => setReading(false), []);
+  const openDialog = useCallback(
+    (nextMode) => {
+      setDraftTitle(title);
+      setDraftMarkdown(markdown);
+      setIsDirty(false);
+      setMode(nextMode);
+    },
+    [title, markdown],
+  );
 
-  // Escape closes the reader. Capture phase and stopPropagation so the
+  const closeDialog = useCallback(() => {
+    setMode(null);
+    setIsDirty(false);
+    setDraftTitle(title);
+    setDraftMarkdown(markdown);
+  }, [title, markdown]);
+  const isEditing = mode === DIALOG_EDIT;
+
+  // A card created from the canvas menu opens straight into the editor.
+  useEffect(() => {
+    if (startEditing) {
+      openDialog(DIALOG_EDIT);
+      onClearStartEditing?.(element.id);
+    }
+  }, [startEditing, element.id, openDialog, onClearStartEditing]);
+
+  // Keep the draft synced with external updates (e.g. an agent BoardPatch)
+  // unless the user has unsaved edits in the dialog.
+  useEffect(() => {
+    const prev = prevSavedRef.current;
+    if (prev.title === title && prev.markdown === markdown) return;
+    prevSavedRef.current = { title, markdown };
+    if (!isDirty) {
+      setDraftTitle(title);
+      setDraftMarkdown(markdown);
+    }
+  }, [title, markdown, isDirty]);
+
+  useEffect(() => {
+    if (!isEditing) return;
+    textareaRef.current?.focus();
+  }, [isEditing]);
+
+  // Escape closes the dialog. Capture phase and stopPropagation so the
   // Excalidraw canvas does not also act on the key.
   useEffect(() => {
-    if (!reading) return undefined;
+    if (mode === null) return undefined;
     function onKeyDown(e) {
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        setReading(false);
+        closeDialog();
       }
     }
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [reading]);
+  }, [mode, closeDialog]);
 
-  // Open in edit mode when newly created via toolbar button.
-  useEffect(() => {
-    if (startEditing) {
-      setDraftTitle(title);
-      setDraftMarkdown(markdown);
-      setEditing(true);
-      onClearStartEditing?.(element.id);
-    }
-  }, [startEditing, element.id, title, markdown, onClearStartEditing]);
-
-  // Keep draft synced with external updates (e.g. agent BoardPatch) when not actively editing.
-  useEffect(() => {
-    if (!editing) {
-      setDraftTitle(title);
-      setDraftMarkdown(markdown);
-    }
-  }, [title, markdown, editing]);
-
-  useEffect(() => {
-    if (editing && textareaRef.current) {
-      textareaRef.current.focus();
-    }
-  }, [editing]);
-
-  const { html, mermaidBlocks } = useMemo(
-    () => compileMarkdown(markdown),
-    [markdown],
-  );
+  const saved = useMemo(() => compileMarkdown(markdown), [markdown]);
+  // Preview renders the current draft so switching from Edit shows what Done
+  // will save; read mode with no edits reuses the saved compilation.
+  const dialogPreview = useMemo(() => {
+    if (mode !== DIALOG_READ || draftMarkdown === markdown) return saved;
+    return compileMarkdown(draftMarkdown);
+  }, [mode, draftMarkdown, markdown, saved]);
 
   useMermaidRender({
     containerRef: bodyRef,
-    blocks: mermaidBlocks,
-    html,
+    blocks: saved.mermaidBlocks,
+    html: saved.html,
     theme,
     elementId: element.id,
-    active: !editing,
+    active: mode === null,
   });
   useMermaidRender({
-    containerRef: readerBodyRef,
-    blocks: mermaidBlocks,
-    html,
+    containerRef: dialogBodyRef,
+    blocks: dialogPreview.mermaidBlocks,
+    html: dialogPreview.html,
     theme,
-    elementId: `${element.id}-reader`,
-    active: reading,
+    elementId: `${element.id}-dialog`,
+    active: mode === DIALOG_READ,
   });
 
-  function commitEdit() {
+  function commitDraft() {
     const cleanTitle = draftTitle.trim();
+    setDraftTitle(cleanTitle);
+    setIsDirty(false);
     if (cleanTitle !== title || draftMarkdown !== markdown) {
       onUpdate?.(element.id, { title: cleanTitle, markdown: draftMarkdown });
     }
-    setEditing(false);
-  }
-
-  function cancelEdit() {
-    setDraftTitle(title);
-    setDraftMarkdown(markdown);
-    setEditing(false);
+    setMode(DIALOG_READ);
   }
 
   function handleBodyClick(e) {
@@ -277,16 +299,30 @@ export default function MarkdownCard({
     }
   }
 
+  function handleDialogBodyClick(e) {
+    const target = e.target;
+    if (
+      target instanceof HTMLInputElement &&
+      target.type === "checkbox" &&
+      target.hasAttribute("data-checkbox-idx")
+    ) {
+      e.stopPropagation();
+      const idx = Number(target.getAttribute("data-checkbox-idx"));
+      const nextMd = toggleMarkdownCheckbox(draftMarkdown, idx);
+      if (nextMd !== draftMarkdown) {
+        setDraftMarkdown(nextMd);
+        if (!isDirty) {
+          onUpdate?.(element.id, { title, markdown: nextMd });
+        }
+      }
+    }
+  }
+
   function handleTextareaKeyDown(e) {
     e.stopPropagation();
     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
       e.preventDefault();
-      commitEdit();
-      return;
-    }
-    if (e.key === "Escape") {
-      e.preventDefault();
-      cancelEdit();
+      commitDraft();
       return;
     }
     if (e.key === "Tab") {
@@ -296,6 +332,7 @@ export default function MarkdownCard({
       const end = el.selectionEnd;
       const next = `${draftMarkdown.slice(0, start)}  ${draftMarkdown.slice(end)}`;
       setDraftMarkdown(next);
+      setIsDirty(true);
       requestAnimationFrame(() => {
         el.selectionStart = start + 2;
         el.selectionEnd = start + 2;
@@ -311,6 +348,9 @@ export default function MarkdownCard({
   }
 
   const isDark = theme === "dark";
+  const dialogTitle = draftTitle.trim() || "Markdown";
+  const hasDraftChanges =
+    isDirty && (draftTitle.trim() !== title || draftMarkdown !== markdown);
   const cardBg =
     !isDark && element.backgroundColor && element.backgroundColor !== "transparent"
       ? element.backgroundColor
@@ -325,163 +365,174 @@ export default function MarkdownCard({
       <div className="md-card-header">
         <div className="md-card-title-wrap">
           <span className="md-card-badge">MD</span>
-          {editing ? (
-            <input
-              type="text"
-              className="md-card-title-input"
-              value={draftTitle}
-              onChange={(e) => setDraftTitle(e.target.value)}
-              onKeyDown={(e) => {
-                e.stopPropagation();
-                if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                  e.preventDefault();
-                  commitEdit();
-                } else if (e.key === "Escape") {
-                  e.preventDefault();
-                  cancelEdit();
-                }
-              }}
-              onKeyUp={stopCanvasShortcut}
-              onCopy={stopCanvasShortcut}
-              onCut={stopCanvasShortcut}
-              onPaste={stopCanvasShortcut}
-              placeholder="Card title"
-            />
-          ) : (
-            <span className="md-card-title">{title || "Markdown"}</span>
-          )}
+          <span className="md-card-title">{title || "Markdown"}</span>
         </div>
         <div className="md-card-actions">
-          {editing ? (
-            <>
-              <button
-                type="button"
-                className="md-card-btn"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  cancelEdit();
-                }}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="md-card-btn is-primary"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  commitEdit();
-                }}
-                title="Save (Cmd/Ctrl+Enter)"
-              >
-                Done
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                className="md-card-btn"
-                title="Read this card full width"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setReading(true);
-                }}
-              >
-                Read
-              </button>
-              <button
-                type="button"
-                className="md-card-btn"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setDraftTitle(title);
-                  setDraftMarkdown(markdown);
-                  setEditing(true);
-                }}
-              >
-                Edit
-              </button>
-            </>
-          )}
+          <button
+            type="button"
+            className="md-card-btn"
+            title="Read this card in a dialog"
+            onClick={(e) => {
+              e.stopPropagation();
+              openDialog(DIALOG_READ);
+            }}
+          >
+            Read
+          </button>
+          <button
+            type="button"
+            className="md-card-btn"
+            title="Edit this card in a dialog"
+            onClick={(e) => {
+              e.stopPropagation();
+              openDialog(DIALOG_EDIT);
+            }}
+          >
+            Edit
+          </button>
         </div>
       </div>
 
-      {editing ? (
-        <div className="md-card-editor">
-          <textarea
-            ref={textareaRef}
-            className="md-card-textarea"
-            value={draftMarkdown}
-            onChange={(e) => setDraftMarkdown(e.target.value)}
-            onKeyDown={handleTextareaKeyDown}
-            onKeyUp={stopCanvasShortcut}
-            onCopy={stopCanvasShortcut}
-            onCut={stopCanvasShortcut}
-            onPaste={stopCanvasShortcut}
-            placeholder={"Write Markdown, GFM tables, checklists (- [ ] task), or ```mermaid blocks…"}
+      <div
+        ref={bodyRef}
+        className="md-card-body"
+        onClick={handleBodyClick}
+        onDoubleClick={(e) => {
+          e.stopPropagation();
+          openDialog(DIALOG_READ);
+        }}
+      >
+        {markdown.trim() ? (
+          <div
+            className="md-card-prose"
+            dangerouslySetInnerHTML={{ __html: saved.html }}
           />
-          <div className="md-card-editor-hint">
-            Supports GFM tables, checklists, code &amp; <code>```mermaid</code> · ⌘/Ctrl+Enter to save
-          </div>
-        </div>
-      ) : (
-        <div
-          ref={bodyRef}
-          className="md-card-body"
-          onClick={handleBodyClick}
-          onDoubleClick={(e) => {
-            e.stopPropagation();
-            setDraftTitle(title);
-            setDraftMarkdown(markdown);
-            setEditing(true);
-          }}
-        >
-          {markdown.trim() ? (
-            <div
-              className="md-card-prose"
-              dangerouslySetInnerHTML={{ __html: html }}
-            />
-          ) : (
-            <div className="md-card-empty">Empty card — click Edit to add Markdown, tables, or Mermaid.</div>
-          )}
-        </div>
-      )}
-      {reading &&
+        ) : (
+          <div className="md-card-empty">Empty card — click Edit to add Markdown, tables, or Mermaid.</div>
+        )}
+      </div>
+
+      {mode !== null &&
         createPortal(
           <div
             className="md-reader-overlay"
             role="presentation"
-            onClick={closeReader}
+            onClick={closeDialog}
           >
             <div
               className={`md-reader ${isDark ? "is-dark" : ""}`}
               role="dialog"
               aria-modal="true"
-              aria-label={title || "Markdown"}
+              aria-label={dialogTitle}
               onClick={(e) => e.stopPropagation()}
             >
               <div className="md-reader-header">
                 <span className="md-card-badge">MD</span>
-                <h2 className="md-reader-title">{title || "Markdown"}</h2>
+                {isEditing ? (
+                  <input
+                    type="text"
+                    className="md-reader-title-input"
+                    value={draftTitle}
+                    onChange={(e) => {
+                      setDraftTitle(e.target.value);
+                      setIsDirty(true);
+                    }}
+                    onKeyDown={(e) => {
+                      e.stopPropagation();
+                      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                        e.preventDefault();
+                        commitDraft();
+                      }
+                    }}
+                    onKeyUp={stopCanvasShortcut}
+                    onCopy={stopCanvasShortcut}
+                    onCut={stopCanvasShortcut}
+                    onPaste={stopCanvasShortcut}
+                    aria-label="Card title"
+                    placeholder="Card title"
+                  />
+                ) : (
+                  <h2 className="md-reader-title">{dialogTitle}</h2>
+                )}
+                <div className="md-reader-toggle" role="tablist" aria-label="Card view">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={!isEditing}
+                    className={`md-reader-tab ${!isEditing ? "is-active" : ""}`}
+                    onClick={() => setMode(DIALOG_READ)}
+                  >
+                    Preview
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={isEditing}
+                    className={`md-reader-tab ${isEditing ? "is-active" : ""}`}
+                    onClick={() => setMode(DIALOG_EDIT)}
+                  >
+                    Edit
+                  </button>
+                </div>
+                {(isEditing || hasDraftChanges) && (
+                  <button
+                    type="button"
+                    className="md-card-btn is-primary"
+                    onClick={commitDraft}
+                    title="Save (Cmd/Ctrl+Enter)"
+                  >
+                    Done
+                  </button>
+                )}
                 <button
                   type="button"
                   className="md-card-btn"
-                  onClick={closeReader}
+                  onClick={closeDialog}
                   title="Close (Esc)"
                 >
                   Close
                 </button>
               </div>
-              <div
-                className="md-reader-body"
-                ref={readerBodyRef}
-                onClick={handleBodyClick}
-              >
+
+              {isEditing ? (
+                <div className="md-reader-edit">
+                  <textarea
+                    ref={textareaRef}
+                    className="md-reader-textarea"
+                    value={draftMarkdown}
+                    onChange={(e) => {
+                      setDraftMarkdown(e.target.value);
+                      setIsDirty(true);
+                    }}
+                    onKeyDown={handleTextareaKeyDown}
+                    onKeyUp={stopCanvasShortcut}
+                    onCopy={stopCanvasShortcut}
+                    onCut={stopCanvasShortcut}
+                    onPaste={stopCanvasShortcut}
+                    placeholder={"Write Markdown, GFM tables, checklists (- [ ] task), or ```mermaid blocks…"}
+                  />
+                  <div className="md-card-editor-hint">
+                    Preview shows this draft unsaved · ⌘/Ctrl+Enter saves · Esc closes without saving
+                  </div>
+                </div>
+              ) : (
                 <div
-                  className="md-card-prose"
-                  dangerouslySetInnerHTML={{ __html: html }}
-                />
-              </div>
+                  className="md-reader-body"
+                  ref={dialogBodyRef}
+                  onClick={handleDialogBodyClick}
+                >
+                  {draftMarkdown.trim() ? (
+                    <div
+                      className="md-card-prose"
+                      dangerouslySetInnerHTML={{ __html: dialogPreview.html }}
+                    />
+                  ) : (
+                    <div className="md-card-empty">
+                      Empty card — switch to Edit to add Markdown, tables, or Mermaid.
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>,
           document.body,
