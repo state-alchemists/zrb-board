@@ -130,3 +130,85 @@ def test_saving_a_board_re_anchors_an_arrow_left_behind(client, seed):
     start, end = _endpoints(arrow)
     assert start == (206, 50)
     assert end == (394, 450)
+
+
+def test_a_card_moved_over_an_arrow_endpoint_is_re_anchored():
+    # Source at (0, 0), target originally at (400, 0) with arrow ending at (394, 50).
+    # Target is dragged left to (300, 0) so the old endpoint sits inside it.
+    elements = [
+        _card("left", 0, 0),
+        _card("right", 300, 0),
+        _arrow("e1", "left", "right", [[206, 50], [394, 50]]),
+    ]
+
+    fixed = _by_id(reanchor_stranded_arrows(elements))
+    assert _endpoints(fixed["e1"]) == ((206, 50), (294, 50))
+
+
+def test_a_card_moved_past_an_arrow_endpoint_so_the_arrow_crosses_it_is_re_anchored():
+    # Source at (-200, 0), target moved from (400, 0) to (190, 0) so its right edge
+    # sits 4 px from the old endpoint (394, 50) while the arrow cuts straight through it.
+    elements = [
+        _card("left", -200, 0),
+        _card("right", 190, 0),
+        _arrow("e1", "left", "right", [[6, 50], [394, 50]]),
+    ]
+
+    fixed = _by_id(reanchor_stranded_arrows(elements))
+    assert _endpoints(fixed["e1"]) == ((6, 50), (184, 50))
+
+
+def test_an_arrow_intentionally_on_an_elements_border_is_left_untouched():
+    elements = [
+        _card("left", 0, 0),
+        _card("right", 400, 0),
+        _arrow("e1", "left", "right", [[200, 50], [400, 50]]),
+    ]
+    version_before = elements[2]["version"]
+
+    fixed = _by_id(reanchor_stranded_arrows(elements))
+    assert _endpoints(fixed["e1"]) == ((200, 50), (400, 50))
+    assert fixed["e1"]["version"] == version_before
+
+
+def test_ellipses_and_diamonds_preserve_diagonal_edges_and_reanchor_interior():
+    diamond = {**_card("d", 400, 0), "type": "diamond"}
+    ellipse = {**_card("o", 400, 200), "type": "ellipse"}
+    # (450, 25) is on the upper-left diagonal edge of diamond (400..600, 0..100).
+    # (429.3, 214.6) is on the upper-left 45-degree perimeter of ellipse (400..600, 200..300).
+    on_edges = [
+        _card("left", 0, 0),
+        diamond,
+        ellipse,
+        _arrow("to_d", "left", "d", [[206, 50], [450, 25]]),
+        _arrow("to_o", "left", "o", [[206, 50], [429.3, 214.6]]),
+    ]
+    kept = _by_id(reanchor_stranded_arrows(on_edges))
+    assert _endpoints(kept["to_d"]) == ((206, 50), (450, 25))
+    assert _endpoints(kept["to_o"]) == ((206, 50), (429.3, 214.6))
+
+    # Moving either shape over its arrow's endpoint puts the endpoint inside and re-anchors it.
+    moved_over = [
+        _card("left", 0, 0),
+        {**_card("d", 300, 0), "type": "diamond"},
+        {**_card("o", 300, 200), "type": "ellipse"},
+        _arrow("to_d", "left", "d", [[206, 50], [394, 50]]),
+        _arrow("to_o", "left", "o", [[206, 50], [394, 250]]),
+    ]
+    fixed = _by_id(reanchor_stranded_arrows(moved_over))
+    assert _endpoints(fixed["to_d"]) == ((206, 50), (294, 50))
+    assert _endpoints(fixed["to_o"]) == ((206, 50), (294, 250))
+
+
+def test_reanchor_is_idempotent_even_when_bound_cards_overlap():
+    elements = [
+        _card("left", 0, 0),
+        _card("right", 100, 0),
+        _arrow("e1", "left", "right", [[206, 50], [394, 50]]),
+    ]
+    once = reanchor_stranded_arrows(elements)
+    version_after_first = _by_id(once)["e1"]["version"]
+
+    twice = reanchor_stranded_arrows(once)
+    assert _by_id(twice)["e1"]["version"] == version_after_first
+    assert _endpoints(_by_id(twice)["e1"]) == _endpoints(_by_id(once)["e1"])
