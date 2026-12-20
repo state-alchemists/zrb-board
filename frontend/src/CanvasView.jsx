@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Excalidraw,
+  MainMenu,
   exportToBlob,
   viewportCoordsToSceneCoords,
 } from "@excalidraw/excalidraw";
@@ -662,14 +663,6 @@ export default function CanvasView({ name, onBack, onOpen }) {
             />
             <button
               type="button"
-              className="topbar-btn"
-              onClick={handleAddMarkdownCard}
-              title="Insert a rich Markdown card (tables, checklists, code, Mermaid)"
-            >
-              + MD
-            </button>
-            <button
-              type="button"
               className="topbar-btn topbar-btn--primary"
               onClick={openNudgePopover}
               title={`${nudgeTitle} about your selection or board (Cmd+Shift+Enter)`}
@@ -678,7 +671,16 @@ export default function CanvasView({ name, onBack, onOpen }) {
             </button>
           </div>
         )}
-      />
+      >
+        <MainMenu>
+          <MainMenu.Item
+            icon={<span aria-hidden="true">MD</span>}
+            onSelect={handleAddMarkdownCard}
+          >
+            Insert Markdown card
+          </MainMenu.Item>
+        </MainMenu>
+      </Excalidraw>
 
       {nudgeOpen && (
         <div className="nudge-backdrop" onClick={() => setNudgeOpen(false)}>

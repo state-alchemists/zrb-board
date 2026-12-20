@@ -876,3 +876,106 @@ body,
 .md-reader-body .md-card-prose table {
   width: 100%;
 }
+
+/* ---- Card dialog: Read and Edit are one room, so the editor gets the width
+   the reader has. The card stays a tile; the dialog is where text is worked on. */
+
+.md-reader {
+  width: min(1120px, 92vw);
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.md-reader-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.md-reader-title,
+.md-reader-title-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.md-reader-title-input {
+  font-size: 18px;
+  font-weight: 600;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid #d0d7de;
+  background: #ffffff;
+  color: #1f2328;
+  outline: none;
+}
+
+.md-reader.is-dark .md-reader-title-input {
+  background: #141418;
+  color: #e6edf3;
+  border-color: #3a3d45;
+}
+
+.md-reader-toggle {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.06);
+  flex-shrink: 0;
+}
+
+.md-reader.is-dark .md-reader-toggle {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.md-reader-tab {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.md-reader-tab.is-active {
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.16);
+}
+
+.md-reader.is-dark .md-reader-tab.is-active {
+  background: #2b2d34;
+}
+
+.md-reader-edit {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 8px;
+  padding: 16px 28px 20px;
+}
+
+.md-reader-textarea {
+  flex: 1;
+  min-height: 55vh;
+  width: 100%;
+  resize: none;
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 1px solid #d0d7de;
+  background: #ffffff;
+  color: #1f2328;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 14px;
+  line-height: 1.55;
+  outline: none;
+}
+
+.md-reader.is-dark .md-reader-textarea {
+  background: #141418;
+  color: #e6edf3;
+  border-color: #3a3d45;
+}
