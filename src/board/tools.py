@@ -192,6 +192,9 @@ def BoardPatch(
          "markdown": "| Endpoint | P99 |\\n|---|---|\\n| /login | 45ms |",
          "frame": "f1", "place": "right_of:n1|below:n1|auto", "color": "white|blue|yellow|..."}
          (Renders rich GFM tables, interactive checklists, code blocks, and ```mermaid diagrams)
+      - {"op": "add_board", "id": "b1", "board": "0004-goodbye-umg",
+         "title": "Goodbye UMG", "frame": "f1", "place": "right_of:n1|auto", "color": "teal"}
+         (A tile naming another board; the reader clicks it to open that board)
       - {"op": "connect", "from": "n1", "to": "n2", "label": "JWT", "style": "solid|dashed|dotted"}
       - {"op": "update", "id": "n1", "text": "...", "markdown": "...", "title": "...",
          "color": "...", "place": "...", "frame": "..."}
@@ -201,7 +204,9 @@ def BoardPatch(
     You can assign readable short `id`s inside `add_node` / `add_frame` / `add_markdown` and
     immediately reference them in `connect` or `place` within the same `ops` list. Use
     `add_markdown` for tables, specs, checklists, code snippets, or Mermaid diagrams, and
-    `add_node` + `connect` for interactive box-and-arrow diagrams.
+    `add_node` + `connect` for interactive box-and-arrow diagrams. Use `add_board` when a
+    board is a level of another board: the tile shows the target's title and size, and
+    clicking it opens that board. `update` retargets one with `"board": "<name>"`.
 
     `rename` changes the board's own title rather than an element, so it is the one
     operation that names no id. Send it at most once per call; a rename and element

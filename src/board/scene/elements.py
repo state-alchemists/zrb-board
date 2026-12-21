@@ -23,6 +23,14 @@ def is_markdown_card(element: dict[str, Any]) -> bool:
     return isinstance(custom_data, dict) and custom_data.get("kind") == "markdown"
 
 
+def is_board_card(element: dict[str, Any]) -> bool:
+    """True when *element* is an Excalidraw embeddable naming another board."""
+    if element.get("type") != "embeddable":
+        return False
+    custom_data = element.get("customData")
+    return isinstance(custom_data, dict) and custom_data.get("kind") == "board"
+
+
 def create_base_element(
     element_id: str,
     element_type: str,
