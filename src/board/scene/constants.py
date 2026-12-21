@@ -26,3 +26,4 @@ LABEL_FONT_SIZE = 15
 LINE_HEIGHT = 1.25
 DEFAULT_FONT_FAMILY = 5
 MARKDOWN_EMBED_LINK = "https://zrb-board.local/markdown"
+BOARD_EMBED_LINK = "https://zrb-board.local/board"

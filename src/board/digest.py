@@ -32,6 +32,18 @@ def _is_markdown_card(el: dict[str, Any]) -> bool:
     return isinstance(custom, dict) and custom.get("kind") == "markdown"
 
 
+def _is_board_card(el: dict[str, Any]) -> bool:
+    if el.get("type") != "embeddable":
+        return False
+    custom = el.get("customData")
+    return isinstance(custom, dict) and custom.get("kind") == "board"
+
+
+def _board_target(el: dict[str, Any]) -> str:
+    custom = el.get("customData") or {}
+    return str(custom.get("board") or "").strip()
+
+
 def _markdown_title(el: dict[str, Any]) -> str:
     custom = el.get("customData") or {}
     title = str(custom.get("title") or "").strip()
@@ -106,6 +118,9 @@ def _fmt_box(box: tuple[float, float, float, float]) -> str:
 def _label_of(el: dict[str, Any], by_id: dict[str, dict[str, Any]]) -> str:
     if _is_markdown_card(el):
         return _markdown_title(el)
+    if _is_board_card(el):
+        custom = el.get("customData") or {}
+        return str(custom.get("title") or _board_target(el)).strip()
     etype = el.get("type")
     if etype == "frame":
         return str(el.get("name") or "").strip()
@@ -129,6 +144,8 @@ def _short(text: str, limit: int = 64) -> str:
 def _shape_kind(el: dict[str, Any]) -> str:
     if _is_markdown_card(el):
         return "markdown"
+    if _is_board_card(el):
+        return "board"
     etype = str(el.get("type", "shape"))
     custom = el.get("customData") or {}
     if custom.get("role") == "sticky":
@@ -277,6 +294,13 @@ def _format_node_line(
         body = "\n    ".join(md.splitlines())
         return f"- [{eid}] markdown{quoted} {_fmt_box(box)}:\n    {fence}markdown\n    {body}\n    {fence}"
 
+    if kind == "board":
+        custom = el.get("customData") or {}
+        title = _short(str(custom.get("title") or "").strip(), 64)
+        target = _board_target(el) or "(no board named)"
+        quoted = f' "{title}"' if title else ""
+        return f"- [{eid}] board{quoted} -> {target} {_fmt_box(box)}"
+
     raw_label = _label_of(el, by_id)
     label = raw_label if full else _short(raw_label, 64)
     if full and "\n" in label:
@@ -300,6 +324,7 @@ def build_map(
     strokes = [e for e in active if e.get("type") == "freedraw"]
     images = [e for e in active if e.get("type") == "image"]
     markdown_cards = [e for e in active if _is_markdown_card(e)]
+    board_cards = [e for e in active if _is_board_card(e)]
     nodes = [
         e
         for e in active
@@ -308,7 +333,7 @@ def build_map(
     ]
 
     sketches = _cluster_sketches(strokes, nodes)
-    shape_count = len(nodes) - len(images) - len(markdown_cards)
+    shape_count = len(nodes) - len(images) - len(markdown_cards) - len(board_cards)
     count_parts = [
         f"{shape_count} shape(s)",
         f"{len(arrows)} arrow(s)",
@@ -316,6 +341,8 @@ def build_map(
     ]
     if markdown_cards:
         count_parts.append(f"{len(markdown_cards)} markdown card(s)")
+    if board_cards:
+        count_parts.append(f"{len(board_cards)} board card(s)")
     count_parts.extend([f"{len(images)} image(s)", f"{len(strokes)} sketch stroke(s)"])
     counts = ", ".join(count_parts)
 

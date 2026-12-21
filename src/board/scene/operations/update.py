@@ -4,16 +4,22 @@ from __future__ import annotations
 
 from typing import Any
 
-from board.scene.constants import DEFAULT_FONT_SIZE, MARKDOWN_EMBED_LINK
+from board.scene.constants import (
+    BOARD_EMBED_LINK,
+    DEFAULT_FONT_SIZE,
+    MARKDOWN_EMBED_LINK,
+)
 from board.scene.editor import SceneEditor
 from board.scene.elements import (
     bump_element,
     create_text_element,
+    is_board_card,
     is_markdown_card,
     resolve_colors,
 )
 from board.scene.errors import PatchError
 from board.scene.geometry import create_unique_id
+from board.scene.operations.board import BOARD_NAME_PATTERN
 from board.scene.text import measure_text, wrap_text
 
 
@@ -24,12 +30,15 @@ def update_element(editor: SceneEditor, operation: dict[str, Any]) -> None:
     element = editor.require_active(str(reference))
     element_id = str(element["id"])
     is_markdown = is_markdown_card(element)
+    is_board = is_board_card(element)
 
-    _update_content(element, operation, is_markdown)
+    _update_content(element, operation, is_markdown, is_board)
     _update_color(element, operation)
-    _update_shape(element, operation, is_markdown)
+    _update_shape(element, operation, is_markdown or is_board)
     _update_frame_membership(editor, element, operation)
-    _update_text(editor, element, operation, is_markdown, element_id)
+    _update_text(
+        editor, element, operation, is_markdown or is_board, element_id
+    )
     _update_size(element, operation)
     _move_element(editor, element, operation)
     _refresh_dependents(editor, element, element_id)
@@ -37,7 +46,10 @@ def update_element(editor: SceneEditor, operation: dict[str, Any]) -> None:
 
 
 def _update_content(
-    element: dict[str, Any], operation: dict[str, Any], is_markdown: bool
+    element: dict[str, Any],
+    operation: dict[str, Any],
+    is_markdown: bool,
+    is_board: bool,
 ) -> None:
     if is_markdown:
         custom_data = dict(element.get("customData") or {})
@@ -53,6 +65,23 @@ def _update_content(
         element["customData"] = custom_data
         if not element.get("link"):
             element["link"] = MARKDOWN_EMBED_LINK
+    elif is_board:
+        custom_data = dict(element.get("customData") or {})
+        custom_data["kind"] = "board"
+        if "title" in operation and operation["title"] is not None:
+            custom_data["title"] = str(operation["title"]).strip()
+        if "board" in operation and operation["board"] is not None:
+            target = str(operation["board"]).strip()
+            if not BOARD_NAME_PATTERN.match(target):
+                raise PatchError(
+                    f"update target {target!r} is not a board name: use letters, "
+                    "digits, dots, dashes and underscores starting with a letter "
+                    "or digit"
+                )
+            custom_data["board"] = target
+        element["customData"] = custom_data
+        if not element.get("link"):
+            element["link"] = BOARD_EMBED_LINK
     elif "title" in operation and element.get("type") == "frame":
         element["name"] = str(operation["title"]).strip()
 

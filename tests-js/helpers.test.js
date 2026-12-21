@@ -3,8 +3,11 @@ import test from 'node:test';
 
 import {
   appStateSignature,
+  createBoardCardElement,
   createMarkdownCardElement,
   elementsSignature,
+  isBoardCardElement,
+  isBoardEmbedLink,
   isMarkdownCardElement,
   isMarkdownEmbedLink,
   parseRoute,
@@ -244,4 +247,25 @@ test('planPostSaveSync settles cleanly if SSE already applied the saved elements
   assert.equal(plan.adoptRev, true);
   assert.equal(plan.needsFollowUpSave, false);
   assert.equal(plan.nextSig, sceneSignature(saved, appState));
+});
+
+test('isBoardCardElement recognises a board card by kind or by link', () => {
+  const card = createBoardCardElement({ board: 'sub', title: 'Sub' });
+  assert.equal(isBoardCardElement(card), true);
+  assert.equal(isBoardCardElement(createMarkdownCardElement({})), false);
+  assert.equal(isBoardCardElement({ type: 'embeddable', link: 'https://zrb-board.local/board' }), true);
+  assert.equal(isBoardCardElement(null), false);
+  assert.equal(isBoardEmbedLink('https://zrb-board.local/board'), true);
+  assert.equal(isBoardEmbedLink('https://zrb-board.local/markdown'), false);
+  assert.equal(isBoardEmbedLink(42), false);
+});
+
+test('createBoardCardElement keeps the target name and never opens anything', () => {
+  const card = createBoardCardElement({ board: 'goodbye-umg', title: 'Goodbye UMG' });
+  assert.equal(card.type, 'embeddable');
+  assert.equal(card.customData.kind, 'board');
+  assert.equal(card.customData.board, 'goodbye-umg');
+  assert.equal(card.customData.title, 'Goodbye UMG');
+  assert.equal(card.link, 'https://zrb-board.local/board');
+  assert.equal(card.isDeleted, false);
 });

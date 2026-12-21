@@ -251,6 +251,30 @@ export function slugifyBoardName(input) {
 export const MARKDOWN_EMBED_LINK = "https://zrb-board.local/markdown";
 
 /**
+ * The link Excalidraw stores on a zrb-board card that names another board.
+ */
+export const BOARD_EMBED_LINK = "https://zrb-board.local/board";
+
+/**
+ * True when an element is a zrb-board card naming another board.
+ */
+export function isBoardCardElement(el) {
+  if (!el || el.type !== "embeddable") return false;
+  if (el.customData && el.customData.kind === "board") return true;
+  const link = typeof el.link === "string" ? el.link.trim() : "";
+  return link === BOARD_EMBED_LINK;
+}
+
+/**
+ * True when an embeddable link belongs to a zrb-board board card.
+ */
+export function isBoardEmbedLink(link) {
+  if (typeof link !== "string") return false;
+  const trimmed = link.trim();
+  return trimmed === BOARD_EMBED_LINK || trimmed.startsWith(`${BOARD_EMBED_LINK}/`);
+}
+
+/**
  * True when an Excalidraw element represents a zrb-board rich Markdown card.
  */
 export function isMarkdownCardElement(el) {
@@ -319,6 +343,55 @@ export function createMarkdownCardElement({
       kind: "markdown",
       title,
       markdown,
+    },
+  };
+}
+
+/**
+ * Build a fresh Excalidraw embeddable element naming another board.
+ */
+export function createBoardCardElement({
+  id,
+  board,
+  x = 120,
+  y = 120,
+  width = 320,
+  height = 140,
+  title = "",
+} = {}) {
+  const safeId = id || `bd_${Math.random().toString(36).slice(2, 10)}`;
+  const seed = Math.floor(Math.random() * 2_000_000_000);
+  const nonce = Math.floor(Math.random() * 2_000_000_000);
+  return {
+    id: safeId,
+    type: "embeddable",
+    x: Math.round(x),
+    y: Math.round(y),
+    width: Math.round(width),
+    height: Math.round(height),
+    angle: 0,
+    strokeColor: "#0c8599",
+    backgroundColor: "#c5f6fa",
+    fillStyle: "solid",
+    strokeWidth: 1,
+    strokeStyle: "solid",
+    roughness: 0,
+    opacity: 100,
+    groupIds: [],
+    frameId: null,
+    roundness: { type: 3 },
+    seed,
+    version: 1,
+    versionNonce: nonce,
+    isDeleted: false,
+    boundElements: [],
+    updated: Date.now(),
+    link: BOARD_EMBED_LINK,
+    locked: false,
+    customData: {
+      kind: "board",
+      board: String(board || ""),
+      title: String(title || ""),
     },
   };
 }

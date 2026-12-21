@@ -6,8 +6,12 @@ import {
   viewportCoordsToSceneCoords,
 } from "@excalidraw/excalidraw";
 import MarkdownCard from "./MarkdownCard.jsx";
+import BoardCard from "./BoardCard.jsx";
 import {
+  createBoardCardElement,
   createMarkdownCardElement,
+  isBoardCardElement,
+  isBoardEmbedLink,
   isMarkdownCardElement,
   isMarkdownEmbedLink,
   partitionFiles,
@@ -66,6 +70,8 @@ export default function CanvasView({ name, onBack, onOpen }) {
   const [loadError, setLoadError] = useState("");
   const [toast, setToast] = useState("");
   const [editingCardId, setEditingCardId] = useState(null);
+  const [boardPickerOpen, setBoardPickerOpen] = useState(false);
+  const [insertMenuOpen, setInsertMenuOpen] = useState(false);
 
   // Rename: the title field replaces the board switcher while it is open.
   const [renaming, setRenaming] = useState(false);
@@ -556,13 +562,61 @@ export default function CanvasView({ name, onBack, onOpen }) {
     }, 300);
   }, [flushSave]);
 
+  const insertBoardCard = useCallback(
+    (targetName) => {
+      const api = apiRef.current;
+      if (!api) return;
+      const appState = api.getAppState();
+      const width = 320;
+      const height = 140;
+      const center = viewportCoordsToSceneCoords(
+        {
+          clientX: (appState.offsetLeft || 0) + (appState.width || 960) / 2,
+          clientY: (appState.offsetTop || 0) + (appState.height || 640) / 2,
+        },
+        appState,
+      );
+      const target = allBoards.find((board) => board.name === targetName);
+      const card = createBoardCardElement({
+        board: targetName,
+        title: target?.title || targetName,
+        x: center.x - width / 2,
+        y: center.y - height / 2,
+        width,
+        height,
+      });
+      const existing = api.getSceneElementsIncludingDeleted();
+      api.updateScene({
+        elements: [...existing, card],
+        appState: { selectedElementIds: { [card.id]: true } },
+      });
+      setBoardPickerOpen(false);
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = setTimeout(() => {
+        flushSave();
+      }, 300);
+    },
+    [allBoards, flushSave],
+  );
+
   const validateEmbeddable = useCallback(
-    (link) => (isMarkdownEmbedLink(link) ? true : undefined),
+    (link) => (isMarkdownEmbedLink(link) || isBoardEmbedLink(link) ? true : undefined),
     [],
   );
 
   const renderEmbeddable = useCallback(
     (element, appState) => {
+      if (isBoardCardElement(element)) {
+        return (
+          <BoardCard
+            element={element}
+            boards={allBoards}
+            currentName={name}
+            theme={appState?.theme || "light"}
+            onOpen={onOpen}
+          />
+        );
+      }
       if (!isMarkdownCardElement(element)) return null;
       return (
         <MarkdownCard
@@ -574,7 +628,7 @@ export default function CanvasView({ name, onBack, onOpen }) {
         />
       );
     },
-    [editingCardId, clearEditingCard, handleUpdateMarkdownCard],
+    [allBoards, editingCardId, clearEditingCard, handleUpdateMarkdownCard, name, onOpen],
   );
 
   if (loadError) {
@@ -607,6 +661,46 @@ export default function CanvasView({ name, onBack, onOpen }) {
         renderEmbeddable={renderEmbeddable}
         renderTopRightUI={() => (
           <div className="topbar-actions">
+            <div className="insert-menu">
+              <button
+                type="button"
+                className="topbar-btn topbar-btn--icon"
+                onClick={() => setInsertMenuOpen((open) => !open)}
+                title="Insert a card"
+                aria-label="Insert a card"
+                aria-expanded={insertMenuOpen}
+              >
+                ＋
+              </button>
+              {insertMenuOpen && (
+                <div className="insert-menu-popover" role="menu">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="insert-menu-item"
+                    onClick={() => {
+                      setInsertMenuOpen(false);
+                      handleAddMarkdownCard();
+                    }}
+                  >
+                    <span className="insert-menu-glyph" aria-hidden="true">MD</span>
+                    Markdown card
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="insert-menu-item"
+                    onClick={() => {
+                      setInsertMenuOpen(false);
+                      setBoardPickerOpen(true);
+                    }}
+                  >
+                    <span className="insert-menu-glyph insert-menu-glyph--symbol" aria-hidden="true">⊞</span>
+                    Board card
+                  </button>
+                </div>
+              )}
+            </div>
             <button
               type="button"
               className="topbar-btn topbar-btn--icon"
@@ -695,14 +789,67 @@ export default function CanvasView({ name, onBack, onOpen }) {
         )}
       >
         <MainMenu>
-          <MainMenu.Item
-            icon={<span aria-hidden="true">MD</span>}
-            onSelect={handleAddMarkdownCard}
-          >
-            Insert Markdown card
-          </MainMenu.Item>
+          <MainMenu.DefaultItems.Export />
+          <MainMenu.DefaultItems.SearchMenu />
+          <MainMenu.DefaultItems.Help />
         </MainMenu>
       </Excalidraw>
+
+      {boardPickerOpen && (
+        <div
+          className="board-picker-backdrop"
+          onClick={() => setBoardPickerOpen(false)}
+        >
+          <div
+            className="board-picker"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Insert a board card"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="board-picker-header">
+              <strong>Insert a board card</strong>
+              <span className="board-picker-hint">
+                Pick the board this tile opens.
+              </span>
+            </div>
+            <div className="board-picker-list">
+              {allBoards.filter((board) => board.name !== name).length === 0 && (
+                <div className="board-picker-empty">
+                  This is the only board so far — make another one first.
+                </div>
+              )}
+              {allBoards
+                .filter((board) => board.name !== name)
+                .map((board) => (
+                  <button
+                    key={board.name}
+                    type="button"
+                    className="board-picker-item"
+                    onClick={() => insertBoardCard(board.name)}
+                  >
+                    <span className="board-picker-item-title">
+                      {board.title || board.name}
+                    </span>
+                    <span className="board-picker-item-meta">
+                      {board.name} · {board.frames?.length ?? 0} frames ·{" "}
+                      {board.elements ?? 0} elements
+                    </span>
+                  </button>
+                ))}
+            </div>
+            <div className="board-picker-footer">
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setBoardPickerOpen(false)}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {nudgeOpen && (
         <div className="nudge-backdrop" onClick={() => setNudgeOpen(false)}>

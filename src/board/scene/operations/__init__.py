@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from board.scene.operations.board import add_board_card
 from board.scene.operations.connection import connect_elements
 from board.scene.operations.delete import delete_elements
 from board.scene.operations.frame import add_frame
@@ -16,6 +17,7 @@ PATCH_OPERATIONS = {
     "add_node": add_node,
     "add_note": add_note,
     "add_markdown": add_markdown_card,
+    "add_board": add_board_card,
     "connect": connect_elements,
     "update": update_element,
     "delete": delete_elements,
