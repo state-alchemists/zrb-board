@@ -151,6 +151,12 @@ Seven auto-approved tools in `src/board/tools.py`:
 | `BoardSnapshot` | list exact local PNG paths for composited snapshots and pasted images |
 | `BoardRetireMarks` | retire handled nudge marks by `id` or timestamp watermark |
 
+The same module registers the **board-authoring skill**
+(`src/board/skills/board-authoring/SKILL.md`). It teaches an agent how to read and lay out a
+board — one frame per question, a card whose claim fits its first screen, arrows that stay
+inside their frame — and it ships in the package, so the instructions cannot drift from the
+tools they describe. zrb lists it beside the core skills; an agent activates it by name.
+
 ## Use it from another agent
 
 The same seven tools are an MCP server on stdin/stdout, for an agent that is not zrb. Start
