@@ -1,9 +1,4 @@
-"""The board-authoring skill: the file ships in the package, and zrb's registry gets it.
-
-The registry half needs zrb installed, which the board's own test environment does not
-have; it skips there and runs wherever zrb is present (the pipx venv, a developer's
-machine), which is also where the skill's behaviour actually matters.
-"""
+"""The skill ships in the package and zrb's registry gets it; the registry half skips here."""
 
 from pathlib import Path
 

@@ -50,13 +50,9 @@ for tool in (
     llm_chat.append_tool(tool)
     llm_chat.prepend_tool_policy(auto_approve(tool.__name__))
 
-# The skill's instructions live in the package and are registered from here, so they can
-# never drift from the tools they describe. `Skill.path` is the markdown file: activation
-# renders its directory and reads the body from it.
+# The skill ships in this package, so its instructions cannot drift from these tools.
 if Skill is not None and skill_registry is not None:
     _skill_path = Path(__file__).with_name("skills") / "board-authoring" / "SKILL.md"
-    # The description is what the model matches on, and it belongs beside the
-    # instructions rather than copied into this file -- a copy drifts. One line, by test.
     _skill_description = next(
         line.split(":", 1)[1].strip()
         for line in _skill_path.read_text(encoding="utf-8").splitlines()
