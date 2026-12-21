@@ -36,6 +36,7 @@ board = [
     "static/dist/assets/*",
     "static/dist/fonts/*",
     "static/dist/fonts/*/*",
+    "skills/*/SKILL.md",
 ]
 
 [tool.pytest.ini_options]
