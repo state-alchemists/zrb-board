@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import DOMPurify from "dompurify";
 import { Marked } from "marked";
 import { toggleMarkdownCheckbox } from "./helpers.js";
+import { useCardZoom } from "./zoomStore.js";
 
 let mermaidPromise = null;
 let mermaidRenderSeq = 0;
@@ -185,6 +186,12 @@ export default function MarkdownCard({
   const [draftTitle, setDraftTitle] = useState(title);
   const [draftMarkdown, setDraftMarkdown] = useState(markdown);
   const [isDirty, setIsDirty] = useState(false);
+  // Zoomed far out, the body would be a grey wash a few pixels tall. The zoom
+  // arrives through zoomStore rather than a prop: Excalidraw decides when an
+  // embeddable re-renders, and this card re-rendering itself is the one thing it
+  // cannot postpone.
+  const cardZoom = useCardZoom(element.width, element.height);
+  const collapsed = cardZoom.collapsed;
   const prevSavedRef = useRef({ title, markdown });
   const bodyRef = useRef(null);
   const dialogBodyRef = useRef(null);
@@ -262,7 +269,7 @@ export default function MarkdownCard({
     html: saved.html,
     theme,
     elementId: element.id,
-    active: mode === null,
+    active: mode === null && !collapsed,
   });
   useMermaidRender({
     containerRef: dialogBodyRef,
@@ -355,6 +362,25 @@ export default function MarkdownCard({
     !isDark && element.backgroundColor && element.backgroundColor !== "transparent"
       ? element.backgroundColor
       : undefined;
+
+  if (collapsed) {
+    return (
+      <div
+        className={`md-card md-card--collapsed ${isDark ? "is-dark" : ""}`}
+        style={{
+          ...(cardBg ? { backgroundColor: cardBg } : null),
+          fontSize: `${cardZoom.titleFontSize}px`,
+        }}
+        onWheel={handleWheel}
+        onDoubleClick={(e) => {
+          e.stopPropagation();
+          openDialog(DIALOG_READ);
+        }}
+      >
+        <div className="md-card-collapsed-title">{title || "Markdown"}</div>
+      </div>
+    );
+  }
 
   return (
     <div

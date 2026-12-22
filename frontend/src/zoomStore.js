@@ -1,0 +1,53 @@
+/**
+ * The canvas zoom, shared with the cards drawn on it.
+ *
+ * Excalidraw decides when an embeddable re-renders, and `renderEmbeddable`'s
+ * props are not guaranteed to reach a card when the camera moves. So the zoom
+ * does not travel through props: the canvas writes it here and each card
+ * subscribes, which re-renders that card and nothing else.
+ *
+ * The stored value is a bucket, not the raw zoom — see `collapseBucket`.
+ */
+import { useSyncExternalStore } from "react";
+import { collapseBucket, collapsedTitlePx } from "./helpers.js";
+
+let bucket = null;
+const listeners = new Set();
+
+/**
+ * Record the camera's zoom. A zoom that lands in the bucket already stored
+ * wakes nobody.
+ */
+export function setZoom(zoom) {
+  const next = collapseBucket(zoom);
+  if (next === bucket) return;
+  bucket = next;
+  for (const listener of listeners) listener();
+}
+
+export function subscribeZoom(listener) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function getZoomBucket() {
+  return bucket;
+}
+
+/**
+ * What a card should draw at the current zoom.
+ *
+ * Both kinds of card collapse the same way — a markdown card and a board tile
+ * are the same thing to a reader three zoom steps out: a name.
+ */
+export function useCardZoom(cardWidth, cardHeight) {
+  const zoom = useSyncExternalStore(subscribeZoom, getZoomBucket);
+  if (zoom === null) return { collapsed: false, titleFontSize: 0 };
+  // The card is drawn inside the canvas transform, so a font size in card units
+  // shrinks with the zoom. Dividing the wanted on-screen size by the zoom keeps
+  // the title legible however far out the camera is.
+  const screenPx = collapsedTitlePx(cardWidth, zoom, cardHeight);
+  return { collapsed: true, titleFontSize: Math.max(10, Math.round(screenPx / zoom)) };
+}

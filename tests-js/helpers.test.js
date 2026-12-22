@@ -269,3 +269,76 @@ test('createBoardCardElement keeps the target name and never opens anything', ()
   assert.equal(card.link, 'https://zrb-board.local/board');
   assert.equal(card.isDeleted, false);
 });
+
+// --- board list: colour, filtering, zoom-collapse -------------------------
+
+import {
+  COLLAPSE_BELOW,
+  collapseBucket,
+  collapsedTitlePx,
+  matchesBoardQuery,
+  relativeLuminance,
+  tilePalette,
+} from '../frontend/src/helpers.js';
+
+test('tilePalette paints the tile in the board canvas colour', () => {
+  assert.deepEqual(tilePalette('#C5F6FA'), { background: '#c5f6fa', dark: false });
+  assert.deepEqual(tilePalette('#ffffff'), { background: '#ffffff', dark: false });
+  assert.deepEqual(tilePalette('#1e1e24'), { background: '#1e1e24', dark: true });
+});
+
+test('tilePalette treats a missing or unreadable colour as white', () => {
+  assert.deepEqual(tilePalette(''), { background: '#ffffff', dark: false });
+  assert.deepEqual(tilePalette('transparent'), { background: '#ffffff', dark: false });
+  assert.deepEqual(tilePalette(undefined), { background: '#ffffff', dark: false });
+  assert.equal(tilePalette('#fff').background, '#ffffff');
+  assert.equal(tilePalette('#123').background, '#112233');
+});
+
+test('relativeLuminance orders white above grey above black', () => {
+  assert.equal(relativeLuminance('#ffffff'), 1);
+  assert.equal(relativeLuminance('#000000'), 0);
+  assert.ok(relativeLuminance('#808080') > 0.1 && relativeLuminance('#808080') < 0.5);
+});
+
+test('matchesBoardQuery reads the title, the name and the frame titles', () => {
+  const board = { name: 'umg-maps', title: 'UMG Maps', frames: ['Card payments', 'Wire formats'] };
+  assert.equal(matchesBoardQuery(board, ''), true);
+  assert.equal(matchesBoardQuery(board, '  '), true);
+  assert.equal(matchesBoardQuery(board, 'umg'), true);
+  assert.equal(matchesBoardQuery(board, 'MAPS'), true);
+  assert.equal(matchesBoardQuery(board, 'wire'), true);
+  assert.equal(matchesBoardQuery(board, 'card'), true);
+  assert.equal(matchesBoardQuery(board, 'nothing here'), false);
+  assert.equal(matchesBoardQuery({ name: 'x' }, 'x'), true);
+});
+
+test('collapseBucket is null while the bodies are worth drawing', () => {
+  assert.equal(collapseBucket(1), null);
+  assert.equal(collapseBucket(COLLAPSE_BELOW), null);
+  assert.equal(collapseBucket(0.9), null);
+  assert.equal(collapseBucket(undefined), null);
+  assert.equal(collapseBucket('nonsense'), null);
+});
+
+test('collapseBucket quantises a zoomed-out camera to steps of 0.02', () => {
+  assert.equal(collapseBucket(0.34), 0.34);
+  assert.equal(collapseBucket(0.331), 0.34);
+  assert.equal(collapseBucket(0.329), 0.32);
+  assert.equal(collapseBucket(0.18), 0.18);
+  // Two wheel ticks inside one step wake nobody.
+  assert.equal(collapseBucket(0.181), collapseBucket(0.184));
+  assert.equal(collapseBucket(0.001), 0.02);
+});
+
+test('collapsedTitlePx keeps the title between nine and eighteen pixels', () => {
+  assert.equal(collapsedTitlePx(640, 0.34), 18);
+  assert.ok(Math.abs(collapsedTitlePx(640, 0.18) - 12.8) < 1e-9);
+  assert.equal(collapsedTitlePx(120, 0.1), 9);
+  // A short card sizes its title by its height, so the last line is not clipped.
+  assert.ok(collapsedTitlePx(320, 0.34, 140) < collapsedTitlePx(320, 0.34));
+  assert.ok(Math.abs(collapsedTitlePx(320, 0.34, 140) - 9.52) < 1e-9);
+  // A missing width or bucket falls back rather than dividing by zero.
+  assert.ok(Number.isFinite(collapsedTitlePx(undefined, 0.2)));
+  assert.ok(Number.isFinite(collapsedTitlePx(640, 0)));
+});
