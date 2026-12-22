@@ -795,6 +795,10 @@ export default function CanvasView({ name, onBack, onOpen }) {
       >
         <MainMenu>
           <MainMenu.DefaultItems.Export />
+          {/* The background is a per-board appState colour, saved with the
+              scene, so its swatch belongs beside Export: both act on the whole
+              board rather than on a selection. */}
+          <MainMenu.DefaultItems.ChangeCanvasBackground />
           <MainMenu.DefaultItems.SearchMenu />
           <MainMenu.DefaultItems.Help />
         </MainMenu>
