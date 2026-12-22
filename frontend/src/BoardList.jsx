@@ -32,10 +32,12 @@ export default function BoardList({ onOpen }) {
 
   // Names and titles are filtered in the browser; card text lives on the server,
   // so "Everything" asks for it, debounced while the query is still being typed.
+  // A result set belongs to the query that asked for it, so a pending query shows
+  // the title matches only rather than the previous query's boards.
   useEffect(() => {
     const needle = query.trim();
+    setContentMatches(null);
     if (scope !== "content" || needle.length < 2) {
-      setContentMatches(null);
       setSearching(false);
       return undefined;
     }
@@ -47,7 +49,10 @@ export default function BoardList({ onOpen }) {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         if (cancelled) return;
-        setContentMatches(new Set((data.matches || []).map((m) => m.name)));
+        setContentMatches({
+          query: needle,
+          names: new Set((data.matches || []).map((m) => m.name)),
+        });
         setSearchError("");
       } catch (err) {
         if (!cancelled) setSearchError(`Search failed: ${err.message}`);
@@ -132,10 +137,11 @@ export default function BoardList({ onOpen }) {
 
   const agentDisplay = agentName === "agent" ? "your agent" : agentName;
   const needle = query.trim();
+  // A result set answers one query; anything older is stale and is ignored.
+  const serverNames =
+    contentMatches && contentMatches.query === needle ? contentMatches.names : null;
   const visible = boards.filter(
-    (b) =>
-      matchesBoardQuery(b, needle) ||
-      (contentMatches ? contentMatches.has(b.name) : false),
+    (b) => matchesBoardQuery(b, needle) || (serverNames ? serverNames.has(b.name) : false),
   );
   const filtering = needle.length > 0;
 

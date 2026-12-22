@@ -363,7 +363,9 @@ export default function MarkdownCard({
       ? element.backgroundColor
       : undefined;
 
-  if (collapsed) {
+  // The reader is a portal at the end of this component, so the collapsed card
+  // must not short-circuit it: a double-click at 20% zoom still has to open.
+  if (collapsed && mode === null) {
     return (
       <div
         className={`md-card md-card--collapsed ${isDark ? "is-dark" : ""}`}
