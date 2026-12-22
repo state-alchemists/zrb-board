@@ -227,10 +227,11 @@ def _register_routes(app: FastAPI, store: Store) -> None:
         return _spa_index()
 
     @app.get("/api/config")
-    def board_config() -> dict[str, str]:
+    def board_config() -> dict[str, Any]:
         return {
             "agentName": config.agent_name(),
             "userName": config.user_name(),
+            "collapseBelow": config.collapse_below(),
         }
 
     @app.get("/api/boards")

@@ -433,12 +433,14 @@ export function toggleMarkdownCheckbox(markdown, targetIndex) {
 }
 
 /**
- * Below this zoom the canvas keeps only card titles.
+ * Below this zoom the canvas keeps only card titles, unless
+ * `<prefix>_BOARD_COLLAPSE_BELOW` says otherwise.
  *
- * At 35% a 640-unit card is 224 pixels wide, so body text lands under 6 pixels
- * tall. Above it the body is worth drawing.
+ * At 60% a 520-unit card is 312 pixels wide: body text that fits there is about
+ * as small as it can be read rather than guessed at. Further out the body is a
+ * grey wash, and the title is the only part that earns its space.
  */
-export const COLLAPSE_BELOW = 0.35;
+export const COLLAPSE_BELOW = 0.6;
 
 /**
  * Read a `#rgb` or `#rrggbb` colour; anything else is not a colour we paint.
@@ -502,11 +504,17 @@ export function matchesBoardQuery(board, query) {
  * Zoom is bucketed to steps of 0.02 so a wheel gesture costs a handful of
  * re-renders rather than one per tick; the bucket is also the divisor that keeps
  * a collapsed title the same size on screen at any zoom.
+ *
+ * `below` is the threshold — `COLLAPSE_BELOW` unless the board's own config
+ * (`<prefix>_BOARD_COLLAPSE_BELOW`) says otherwise. Anything that cannot be a
+ * zoom falls back to the default rather than hiding every card body.
  */
-export function collapseBucket(zoom) {
+export function collapseBucket(zoom, below = COLLAPSE_BELOW) {
   const value = Number(zoom);
+  const wanted = Number(below);
+  const threshold = Number.isFinite(wanted) && wanted > 0 ? wanted : COLLAPSE_BELOW;
   if (!Number.isFinite(value) || value <= 0) return null;
-  if (value >= COLLAPSE_BELOW) return null;
+  if (value >= threshold) return null;
   return Math.max(0.02, Math.round(value * 50) / 50);
 }
 

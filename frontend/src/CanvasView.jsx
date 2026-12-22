@@ -20,7 +20,7 @@ import {
   sceneSignature,
   selectionContext,
 } from "./helpers.js";
-import { setZoom } from "./zoomStore.js";
+import { setCollapseBelow, setZoom } from "./zoomStore.js";
 
 function blobToDataURL(blob) {
   return new Promise((resolve, reject) => {
@@ -144,6 +144,7 @@ export default function CanvasView({ name, onBack, onOpen }) {
         setAllBoards(listData.boards || []);
         if (cfgData.agentName) setAgentName(cfgData.agentName);
         if (cfgData.userName) setUserName(cfgData.userName);
+        if (cfgData.collapseBelow) setCollapseBelow(cfgData.collapseBelow);
         setInitialData({
           elements: data.elements || [],
           appState: {

@@ -9,20 +9,42 @@
  * The stored value is a bucket, not the raw zoom — see `collapseBucket`.
  */
 import { useSyncExternalStore } from "react";
-import { collapseBucket, collapsedTitlePx } from "./helpers.js";
+import { COLLAPSE_BELOW, collapseBucket, collapsedTitlePx } from "./helpers.js";
 
 let bucket = null;
+// The last camera zoom exactly as Excalidraw reported it, kept so a threshold
+// that arrives after the camera has stopped still re-buckets what is on screen.
+let rawZoom = 1;
+let collapseBelow = COLLAPSE_BELOW;
 const listeners = new Set();
+
+function publish(next) {
+  if (next === bucket) return;
+  bucket = next;
+  for (const listener of listeners) listener();
+}
 
 /**
  * Record the camera's zoom. A zoom that lands in the bucket already stored
  * wakes nobody.
  */
 export function setZoom(zoom) {
-  const next = collapseBucket(zoom);
-  if (next === bucket) return;
-  bucket = next;
-  for (const listener of listeners) listener();
+  rawZoom = Number(zoom);
+  publish(collapseBucket(rawZoom, collapseBelow));
+}
+
+/**
+ * Take the collapse threshold from `/api/config` — the board reads
+ * `<prefix>_BOARD_COLLAPSE_BELOW` there, 0.6 by default.
+ *
+ * The camera may not move again for minutes, so the bucket on screen is
+ * recomputed here instead of staying stale until the next scroll.
+ */
+export function setCollapseBelow(below) {
+  const wanted = Number(below);
+  if (!Number.isFinite(wanted) || wanted <= 0) return;
+  collapseBelow = wanted;
+  publish(collapseBucket(rawZoom, collapseBelow));
 }
 
 export function subscribeZoom(listener) {
