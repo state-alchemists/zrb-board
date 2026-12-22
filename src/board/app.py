@@ -37,6 +37,10 @@ from board.store import (
 STATIC_DIR = Path(__file__).parent / "static"
 DIST_DIR = STATIC_DIR / "dist"
 
+# Searchable text per board, keyed by board name and validated by revision, so a
+# query does not re-walk every board's elements on each keystroke.
+_SEARCH_TEXTS: dict[str, tuple[str, list[str]]] = {}
+
 
 def installed_version() -> str:
     try:
@@ -90,6 +94,31 @@ class RetireBody(BaseModel):
     id: str = ""
 
 
+def _search_texts(board: Board) -> list[str]:
+    """Every string worth searching on one board, cached by its revision."""
+    cached = _SEARCH_TEXTS.get(board.name)
+    if cached and cached[0] == board.rev:
+        return cached[1]
+    texts: list[str] = [str(board.title or ""), board.name]
+    for element in board.active_elements():
+        kind = str(element.get("type") or "")
+        if kind == "frame":
+            texts.append(str(element.get("name") or ""))
+        custom = element.get("customData") or {}
+        for key in ("title", "markdown", "board"):
+            value = custom.get(key)
+            if isinstance(value, str):
+                texts.append(value)
+        if kind == "text":
+            for key in ("text", "originalText"):
+                value = element.get(key)
+                if isinstance(value, str):
+                    texts.append(value)
+    kept = [text for text in texts if text.strip()]
+    _SEARCH_TEXTS[board.name] = (board.rev, kept)
+    return kept
+
+
 def _board_summary(board: Board) -> dict[str, Any]:
     active = board.active_elements()
     frames = [
@@ -103,6 +132,7 @@ def _board_summary(board: Board) -> dict[str, Any]:
         for el in active
         if not (el.get("type") == "text" and el.get("containerId"))
     )
+    background = board.app_state.get("viewBackgroundColor") or "#ffffff"
     return {
         "name": board.name,
         "title": board.title,
@@ -111,6 +141,7 @@ def _board_summary(board: Board) -> dict[str, Any]:
         "elements": non_bound,
         "frames": frames,
         "images": images,
+        "background": str(background),
     }
 
 
@@ -205,6 +236,34 @@ def _register_routes(app: FastAPI, store: Store) -> None:
     @app.get("/api/boards")
     def list_boards() -> dict[str, Any]:
         return {"boards": [_board_summary(b) for b in store.list_boards()]}
+
+    @app.get("/api/search")
+    def search_boards(q: str = "") -> dict[str, Any]:
+        """Boards whose title, frame names, cards or text mention the query.
+
+        The list page filters names and titles itself; this answers the wider
+        question — "which board says anything about the filter?" — without
+        shipping every board's text to the browser.
+        """
+        needle = q.strip().casefold()
+        if len(needle) < 2:
+            return {"q": q, "matches": []}
+        boards = store.list_boards()
+        matches = []
+        for board in boards:
+            hits = sum(1 for text in _search_texts(board) if needle in text.casefold())
+            if hits:
+                matches.append(
+                    {
+                        "name": board.name,
+                        "title": board.title,
+                        "hits": hits,
+                    }
+                )
+        live = {board.name for board in boards}
+        for stale in [name for name in _SEARCH_TEXTS if name not in live]:
+            del _SEARCH_TEXTS[stale]
+        return {"q": q, "matches": matches}
 
     @app.post("/api/boards", status_code=201)
     def create_board(body: CreateBoardBody) -> JSONResponse:

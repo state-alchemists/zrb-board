@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { slugifyBoardName } from "./helpers.js";
+import { matchesBoardQuery, slugifyBoardName, tilePalette } from "./helpers.js";
 
 function formatTime(iso) {
   if (!iso) return "";
@@ -24,6 +24,47 @@ export default function BoardList({ onOpen }) {
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
+  const [query, setQuery] = useState("");
+  const [scope, setScope] = useState("title");
+  const [contentMatches, setContentMatches] = useState(null);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState("");
+
+  // Names and titles are filtered in the browser; card text lives on the server,
+  // so "Everything" asks for it, debounced while the query is still being typed.
+  // A result set belongs to the query that asked for it, so a pending query shows
+  // the title matches only rather than the previous query's boards.
+  useEffect(() => {
+    const needle = query.trim();
+    setContentMatches(null);
+    if (scope !== "content" || needle.length < 2) {
+      setSearching(false);
+      return undefined;
+    }
+    let cancelled = false;
+    setSearching(true);
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/search?q=${encodeURIComponent(needle)}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        if (cancelled) return;
+        setContentMatches({
+          query: needle,
+          names: new Set((data.matches || []).map((m) => m.name)),
+        });
+        setSearchError("");
+      } catch (err) {
+        if (!cancelled) setSearchError(`Search failed: ${err.message}`);
+      } finally {
+        if (!cancelled) setSearching(false);
+      }
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [query, scope]);
 
   async function refresh() {
     try {
@@ -95,6 +136,14 @@ export default function BoardList({ onOpen }) {
   }
 
   const agentDisplay = agentName === "agent" ? "your agent" : agentName;
+  const needle = query.trim();
+  // A result set answers one query; anything older is stale and is ignored.
+  const serverNames =
+    contentMatches && contentMatches.query === needle ? contentMatches.names : null;
+  const visible = boards.filter(
+    (b) => matchesBoardQuery(b, needle) || (serverNames ? serverNames.has(b.name) : false),
+  );
+  const filtering = needle.length > 0;
 
   return (
     <div className="list-shell">
@@ -126,7 +175,39 @@ export default function BoardList({ onOpen }) {
         </button>
       </form>
 
+      <div className="list-toolbar">
+        <input
+          type="search"
+          className="search-input"
+          placeholder="Search boards by title, name or frame…"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          aria-label="Search boards"
+        />
+        <div className="list-toolbar-scope" role="group" aria-label="What to search">
+          <button
+            type="button"
+            className={`scope-btn ${scope === "title" ? "is-active" : ""}`}
+            aria-pressed={scope === "title"}
+            onClick={() => setScope("title")}
+            title="Search board titles, names and frame titles"
+          >
+            Title
+          </button>
+          <button
+            type="button"
+            className={`scope-btn ${scope === "content" ? "is-active" : ""}`}
+            aria-pressed={scope === "content"}
+            onClick={() => setScope("content")}
+            title="Also search card text and labels, on the server"
+          >
+            Everything
+          </button>
+        </div>
+      </div>
+
       {error && <div className="error-banner">{error}</div>}
+      {searchError && <div className="error-banner">{searchError}</div>}
 
       {loading ? (
         <div className="empty-state">Loading boards…</div>
@@ -136,51 +217,75 @@ export default function BoardList({ onOpen }) {
           <p className="muted">Create one above or let {agentDisplay} create one with <code>BoardCreate</code>.</p>
         </div>
       ) : (
-        <div className="board-grid">
-          {boards.map((b) => (
-            <div
-              key={b.name}
-              className="board-card"
-              role="button"
-              tabIndex={0}
-              onClick={() => onOpen(b.name)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") onOpen(b.name);
-              }}
-            >
-              <div className="board-card-top">
-                <div className="board-card-title">{b.title}</div>
-                <button
-                  type="button"
-                  className="btn-icon-danger"
-                  title={`Delete ${b.name}`}
-                  onClick={(e) => handleDelete(e, b.name)}
-                >
-                  ×
-                </button>
-              </div>
-              <div className="board-card-slug">{b.name}</div>
-              <div className="board-card-meta">
-                <span>{b.elements} element{b.elements === 1 ? "" : "s"}</span>
-                {b.images > 0 && <span>· {b.images} image{b.images === 1 ? "" : "s"}</span>}
-                <span>· {formatTime(b.updated)}</span>
-              </div>
-              {b.frames && b.frames.length > 0 && (
-                <div className="frame-tags">
-                  {b.frames.slice(0, 4).map((f) => (
-                    <span key={f} className="frame-tag">
-                      {f}
-                    </span>
-                  ))}
-                  {b.frames.length > 4 && (
-                    <span className="frame-tag">+{b.frames.length - 4}</span>
-                  )}
-                </div>
-              )}
+        <>
+          {filtering && (
+            <div className="result-count">
+              {visible.length} of {boards.length} board{boards.length === 1 ? "" : "s"}
+              {scope === "content" && searching ? " · searching card text…" : ""}
             </div>
-          ))}
-        </div>
+          )}
+          {visible.length === 0 ? (
+            <div className="empty-state">
+              <p>No board matches “{needle}”.</p>
+              <p className="muted">
+                {scope === "title"
+                  ? "Titles only. Switch to Everything to search card text too."
+                  : "No board's title, frames, cards or labels mention it."}
+              </p>
+            </div>
+          ) : (
+            <div className="board-grid">
+              {visible.map((b) => {
+                const palette = tilePalette(b.background);
+                return (
+                  <div
+                    key={b.name}
+                    className={`board-tile ${palette.dark ? "is-dark" : ""}`}
+                    style={{ backgroundColor: palette.background }}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => onOpen(b.name)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") onOpen(b.name);
+                    }}
+                  >
+                    <div className="board-tile-top">
+                      <div className="board-tile-title">{b.title}</div>
+                      <button
+                        type="button"
+                        className="btn-icon-danger"
+                        title={`Delete ${b.name}`}
+                        onClick={(e) => handleDelete(e, b.name)}
+                      >
+                        ×
+                      </button>
+                    </div>
+                    <div className="board-tile-slug">{b.name}</div>
+                    <div className="board-tile-meta">
+                      <span>{b.elements} element{b.elements === 1 ? "" : "s"}</span>
+                      {b.images > 0 && <span>· {b.images} image{b.images === 1 ? "" : "s"}</span>}
+                      <span>· {formatTime(b.updated)}</span>
+                    </div>
+                    {b.frames && b.frames.length > 0 && (
+                      <div className="frame-tags">
+                        {b.frames.slice(0, 4).map((f) => (
+                          <span key={f} className="frame-tag">
+                            {f}
+                          </span>
+                        ))}
+                        {b.frames.length > 4 && (
+                          <span className="frame-tag">+{b.frames.length - 4}</span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </>
       )}
     </div>
   );
 }
+

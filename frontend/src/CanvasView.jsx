@@ -20,6 +20,7 @@ import {
   sceneSignature,
   selectionContext,
 } from "./helpers.js";
+import { setZoom } from "./zoomStore.js";
 
 function blobToDataURL(blob) {
   return new Promise((resolve, reject) => {
@@ -654,9 +655,13 @@ export default function CanvasView({ name, onBack, onOpen }) {
       <Excalidraw
         excalidrawAPI={(api) => {
           apiRef.current = api;
+          setZoom(api.getAppState().zoom?.value);
         }}
         initialData={initialData}
         onChange={handleChange}
+        // Cards collapse to their titles when the camera is far out; the zoom
+        // reaches them through zoomStore, not through renderEmbeddable's props.
+        onScrollChange={(_scrollX, _scrollY, zoom) => setZoom(zoom?.value ?? zoom)}
         validateEmbeddable={validateEmbeddable}
         renderEmbeddable={renderEmbeddable}
         renderTopRightUI={() => (

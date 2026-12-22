@@ -433,6 +433,101 @@ export function toggleMarkdownCheckbox(markdown, targetIndex) {
 }
 
 /**
+ * Below this zoom the canvas keeps only card titles.
+ *
+ * At 35% a 640-unit card is 224 pixels wide, so body text lands under 6 pixels
+ * tall. Above it the body is worth drawing.
+ */
+export const COLLAPSE_BELOW = 0.35;
+
+/**
+ * Read a `#rgb` or `#rrggbb` colour; anything else is not a colour we paint.
+ */
+function parseHexColor(value) {
+  const text = String(value ?? "").trim();
+  const match = text.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+  if (!match) return null;
+  const hex = match[1];
+  const full = hex.length === 3 ? hex.split("").map((c) => c + c).join("") : hex;
+  return {
+    r: parseInt(full.slice(0, 2), 16),
+    g: parseInt(full.slice(2, 4), 16),
+    b: parseInt(full.slice(4, 6), 16),
+    hex: `#${full.toLowerCase()}`,
+  };
+}
+
+/**
+ * Perceived brightness of a colour, 0 (black) to 1 (white).
+ *
+ * Unknown colours read as white, which is what a canvas with no background set
+ * effectively is.
+ */
+export function relativeLuminance(value) {
+  const rgb = parseHexColor(value);
+  if (!rgb) return 1;
+  const channel = (v) => {
+    const s = v / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * channel(rgb.r) + 0.7152 * channel(rgb.g) + 0.0722 * channel(rgb.b);
+}
+
+/**
+ * What a board-list tile is painted in: the board's own canvas colour.
+ *
+ * `dark` says the tile needs light text, so the caller flips its classes
+ * instead of guessing at a second colour.
+ */
+export function tilePalette(background) {
+  const rgb = parseHexColor(background);
+  const hex = rgb ? rgb.hex : "#ffffff";
+  return { background: hex, dark: relativeLuminance(hex) < 0.45 };
+}
+
+/**
+ * Does a board match a typed query by name, title or frame title?
+ */
+export function matchesBoardQuery(board, query) {
+  const needle = String(query ?? "").trim().toLowerCase();
+  if (!needle) return true;
+  const fields = [board?.title, board?.name, ...(board?.frames || [])];
+  return fields.some((value) => String(value ?? "").toLowerCase().includes(needle));
+}
+
+/**
+ * The zoom a card should re-render at, or null when the canvas is close enough
+ * to draw card bodies.
+ *
+ * Zoom is bucketed to steps of 0.02 so a wheel gesture costs a handful of
+ * re-renders rather than one per tick; the bucket is also the divisor that keeps
+ * a collapsed title the same size on screen at any zoom.
+ */
+export function collapseBucket(zoom) {
+  const value = Number(zoom);
+  if (!Number.isFinite(value) || value <= 0) return null;
+  if (value >= COLLAPSE_BELOW) return null;
+  return Math.max(0.02, Math.round(value * 50) / 50);
+}
+
+/**
+ * How tall a collapsed title should look, in screen pixels.
+ *
+ * A card 640 units wide at 18% zoom is 115 pixels wide: a title set at 18 pixels
+ * would hold four letters. So the size follows the card's width on screen, and
+ * its height, so a short card never clips its last line. Between 9 and 18 pixels.
+ */
+export function collapsedTitlePx(cardWidth, bucket, cardHeight) {
+  const width = Number(cardWidth) > 0 ? Number(cardWidth) : 640;
+  const zoom = Number(bucket) > 0 ? Number(bucket) : COLLAPSE_BELOW;
+  const height = Number(cardHeight);
+  const byWidth = (width * zoom) / 9;
+  // Five lines of title share the card's height, padding included.
+  const byHeight = Number.isFinite(height) && height > 0 ? (height * zoom) / 5 : Infinity;
+  return Math.min(18, Math.max(9, Math.min(byWidth, byHeight)));
+}
+
+/**
  * Parse the current browser path into either the board list or a specific board name.
  */
 export function parseRoute(pathname) {

@@ -1,4 +1,5 @@
 import React from "react";
+import { useCardZoom } from "./zoomStore.js";
 
 function shortRev(rev) {
   return String(rev || "").slice(0, 8);
@@ -40,6 +41,41 @@ export default function BoardCard({ element, boards, onOpen, theme, currentName 
   const meta = summary
     ? [plural(frameCount, "frame"), plural(summary.elements ?? 0, "element")]
     : [];
+
+  // Zoomed out, a tile shows what it is called and nothing else — the same
+  // treatment a markdown card gets, for the same reason.
+  const cardZoom = useCardZoom(element.width, element.height);
+  if (cardZoom.collapsed) {
+    return (
+      <div
+        className={`board-card board-card--collapsed ${isDark ? "is-dark" : ""} ${isDead ? "is-dead" : ""}`}
+        style={{
+          ...(element.backgroundColor && element.backgroundColor !== "transparent"
+            ? { backgroundColor: element.backgroundColor }
+            : null),
+          fontSize: `${cardZoom.titleFontSize}px`,
+        }}
+        role={isDead || isSelf ? "note" : "link"}
+        tabIndex={isDead || isSelf ? -1 : 0}
+        title={
+          isDead
+            ? `Missing board: ${target}`
+            : isSelf
+              ? "This card points at the board it sits on"
+              : `Open ${summary?.title || target}`
+        }
+        onClick={openCard}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            openCard(event);
+          }
+        }}
+      >
+        <div className="board-card-collapsed-title">{title}</div>
+      </div>
+    );
+  }
 
   return (
     <div

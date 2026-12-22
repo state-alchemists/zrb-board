@@ -181,3 +181,40 @@ def test_patch_renames_a_board_beside_its_elements(client):
 
     # An empty patch is still refused: splitting a rename out must not turn it into a no-op.
     assert client.post("/api/boards/map/patch", json={"ops": []}).status_code == 422
+
+
+def test_search_reads_card_text_and_the_summary_carries_the_canvas_colour(client):
+    rev0 = client.post("/api/boards", json={"name": "umg", "title": "Goodbye UMG"}).json()["rev"]
+    client.post(
+        "/api/boards/umg/patch",
+        json={
+            "ops": [
+                {"op": "add_frame", "id": "f1", "title": "Wire formats"},
+                {
+                    "op": "add_markdown",
+                    "id": "wire",
+                    "title": "The payload",
+                    "markdown": "The adaptor serializes the whole map.",
+                    "frame": "f1",
+                },
+            ],
+            "rev": rev0,
+        },
+    )
+
+    summary = client.get("/api/boards").json()["boards"][0]
+    assert summary["background"] == "#ffffff"
+
+    # One character is not a search: it would match almost everything.
+    assert client.get("/api/search", params={"q": "a"}).json()["matches"] == []
+
+    body = client.get("/api/search", params={"q": "serializes"}).json()["matches"]
+    assert [m["name"] for m in body] == ["umg"]
+    assert body[0]["hits"] >= 1
+
+    # A title, a frame name and a card title all count too.
+    for needle in ("goodbye", "wire format", "the payload"):
+        names = [m["name"] for m in client.get("/api/search", params={"q": needle}).json()["matches"]]
+        assert names == ["umg"], needle
+
+    assert client.get("/api/search", params={"q": "zzzz"}).json()["matches"] == []
