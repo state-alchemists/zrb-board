@@ -56,6 +56,7 @@ def test_prompt_directs_agent_to_zoom_patch_and_retire(meta):
     assert "/tmp/snap.png" in prompt
     assert 'BoardPatch("ui"' in prompt
     assert f'BoardRetireMarks(id="{mark.id}")' in prompt
+    assert "board-authoring" in prompt
 
 
 def test_bare_mark_directs_agent_to_board_map(meta):

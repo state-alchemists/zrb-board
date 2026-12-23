@@ -1,54 +1,75 @@
 ---
 name: board-authoring
-description: Write and revise a zrb-board canvas board — choose the frames, cards and arrows so the board reads as a map when zoomed out and as evidence when zoomed in. Use when drawing a board from a document or a question, when a board has grown into a wall of cards, or when asked what a board should hold.
+description: Draw and revise a zrb-board canvas board. Use before drawing a diagram, flow, architecture or sequence on the board, before turning a document or question into frames and cards, when a board has grown into a wall of cards or text, or when asked what a board should hold.
 ---
 
 # Authoring a board
 
-Zoomed out, a board shows the shape of the answer; zoomed in, it shows the evidence for one part of it. Check both views after every edit.
+Zoomed out, a board shows the shape of the answer. Zoomed in, it shows the evidence for one part. You cannot see the page, so follow the process and let the validator check what you cannot.
+
+## Follow this process every time
+
+1. **State the question and the one-sentence answer.** If you cannot, you are not ready to draw.
+2. **Choose a representation for each piece.**
+   - Comparison: a table.
+   - Explanation: a markdown card.
+   - Progress: a checklist.
+   - A small flow, sequence or state machine (under about 10 nodes): Mermaid inside a card.
+   - A box-and-arrow graph: `add_diagram`.
+   - Several levels of detail: separate boards, linked by board cards.
+3. **Decide the groups and the reading order.** One frame per group. Order runs left to right, then top to bottom.
+4. **Draw with `add_diagram` or patches.** Never compute coordinates by hand for a diagram. The engine places and routes it.
+5. **Check the result.** Read the validation summary in the `BoardPatch` result. Then run `BoardValidate(name, scope)`. Fix every FAIL. Judge every WARN and keep it only with a reason.
+6. **Report what you checked and what you could not.** You cannot see the page. Say so, and name what stayed unchecked.
 
 ## Read before you draw
 
-1. `BoardState` — which boards exist, their revisions, frame names, and any nudge waiting.
-2. `BoardMap` — frames, elements, connections, recent deltas. The cheapest whole picture, and usually enough to plan an edit.
-3. `BoardZoom` — only for the frame or ids you are about to change: full text, exact bounds, neighbours, and the local paths of any image.
+1. `BoardState` lists boards, revisions, frame names and any nudge waiting.
+2. `BoardMap` shows frames, elements and connections. It is usually enough to plan an edit.
+3. `BoardZoom` gives full text and exact bounds for the frame or ids you will change.
 
-Then edit with `BoardPatch`, by id. Do not write a scene file and do not curl the board API on someone's board: a patch carries the revision it read and reports what it changed.
+Edit with `BoardPatch`, by id. Do not write a scene file and do not curl the board API. A patch carries the revision it read and reports what it changed.
 
-## Reading the digest
+To move content between boards, use `BoardTransfer(source, target, ids, mode, place)`. Never edit scene files to move it.
 
-`BoardMap` prints one line per element:
+## A diagram node is a label, not a document
+
+- A node holds at most about 12 words.
+- Put detail in a markdown card beside the diagram, and name the node it explains.
+- Keep a frame to about 15 nodes. Past that, split by group or by level.
+- Label an edge with one to three words, or leave it bare.
+- Loops are fine. The engine routes them.
+- Do not build a diagram from markdown cards joined by arrows. It turns a flow into a wall of text.
 
 ```
-### [f1] "What fails first" (-91,-39 800x948) (3 item(s))
-- [m1] markdown "The claim" (-51,669 640x200) [1 line(s)]
-- [bd_y0d7bpq6] board "Another board" -> another-board (120,128 320x140)
-- [e1] [m1] --"opens"--> [bd_y0d7bpq6]
+{"op": "add_diagram", "frame": "f1", "direction": "LR",
+ "nodes": [{"id": "api", "text": "API gateway"}, {"id": "db", "text": "Orders DB"}],
+ "edges": [{"from": "api", "to": "db", "label": "writes"}]}
 ```
-
-Bounds read `(x,y widthxheight)` in scene units, so a gap in the numbers is a gap on the screen. An arrow line names the element it starts from and the one it ends at, and `~~>` marks an arrow whose ends were guessed from geometry rather than bound. Card bodies come through as fenced markdown; read one before rewriting it, since the words are what you are changing.
-
-## What belongs on a board
-
-- One frame per question. Use four to six frames; at seven or more, split the board and point at its parts with board cards.
-- Give each frame one card that states the frame's question and its answer. Place it at the frame's left edge, with the evidence cards to its right.
-- A frame title names the question, not the department: "Where the time goes", not "Analysis".
-- A card holds one fact.
 
 ## A card is a scroll window
 
 A markdown card shows its first screen and scrolls the rest.
 
-- Open with the claim as a header, then the evidence as sub-bullets under it. A header that only names the topic — "Details", "Notes" — reads as empty.
-- Scrollbars can hide, so cut text looks complete. End the first screen on a full sentence, and compare the body's length against the card's stored height.
+- Keep the first screen under about 600 characters.
+- Open with the claim as a header, then the evidence as sub-bullets. A header that only names the topic, like "Details", reads as empty.
+- One fact per card. Split a long card into several.
+- End the first screen on a full sentence. Scrollbars can hide, so cut text looks complete.
 - Keep a sentence under 25 words.
 - Use a table only for things compared, a list for parallel items, and prose for a chain of reasoning.
+- The digest marks each card `[fits]` or `[overflows: content X > card Y]`. On an overflow, shorten the card or split it.
+
+## What belongs on a board
+
+- One frame per question. Use four to six frames. At seven or more, split the board and point at its parts with board cards.
+- A frame title names the question, not the department: "Where the time goes", not "Analysis".
+- Give each frame one card that states its question and answer. Put it at the frame's left edge, with the evidence to its right.
 
 ## Arrows are the argument
 
-- Two or three frame-to-frame arrows beat a dozen border-crossers. An arrow leaving its frame usually marks a card that belongs in the other frame.
-- Dragging in the UI can rebind an arrow to whichever card it lands on. After any move in the UI, call `BoardMap` again and check both ends of every arrow.
-- An arrow whose endpoint lost its card is a defect. Rebind it or delete it; leave it and the board claims a relationship it no longer has.
+- Two or three frame-to-frame arrows beat a dozen border-crossers. An arrow leaving its frame usually marks a card that belongs elsewhere.
+- Dragging in the UI can rebind an arrow to whichever card it lands on. After any move in the UI, call `BoardMap` and check both ends of every arrow.
+- An arrow whose endpoint lost its card is a defect. Rebind or delete it.
 
 ## Board cards point at parts
 
@@ -56,17 +77,19 @@ A markdown card shows its first screen and scrolls the rest.
 {"op": "add_board", "board": "<name>", "title": "<what it holds>"}
 ```
 
-The tile shows the target's frames, elements and revision, or reads red for a name that does not exist. An unselected embeddable takes no pointer events, so tell the user to select a board card before clicking it to open.
+The tile shows the target's frames, elements and revision, or reads red for a name that does not exist. An unselected embeddable takes no pointer events. Tell the user to select a board card before clicking to open it.
 
-## Before you believe a layout
+## Text must stay readable
 
-Measure the board; do not eyeball it. Union the frame bounds in the map, then divide that width by the width of the window the board will be opened in — 1440 px when you do not know it.
+Text at 16 units must reach 8 px or more when the frame fits a 1440 px window. The validator reports this.
 
 ```
-scale = window width / board width
+scale = window width / frame width
 pixels of text = font size x scale
 ```
 
-Text drawn at 16 units reaches the eye at `16 x scale` pixels. Below about 8 px the text is unreadable when the whole board is in view: split the board, or add board cards to its parts.
+If text falls under 8 px, split the frame, shrink the diagram's node count, or add board cards to its parts.
 
-The one thing geometry cannot settle is whether a card's words fit inside it. Estimate from characters against the card's stored height, and say it is an estimate.
+## What the tools cannot settle
+
+Geometry checks do not tell you whether a diagram reads well, or whether the order makes sense. Re-read the digest as a stranger would, then say what you judged and what you only measured.
