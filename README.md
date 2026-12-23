@@ -134,13 +134,13 @@ white-labeled zrb reads `<its prefix>_INIT_MODULES` (`_ZRB_ENV_PREFIX` names it)
 `ZRB` above when it is set. A `pipx install zrb-board` on its own is not enough for the zrb
 side either: zrb imports `board.zrb_init`, and its environment cannot see a package installed
 into another. If a profile line still exports `ZRB_INIT_SCRIPTS=...board/zrb_init.py`, remove
-it first: with both, the module loads twice and the eight tools register twice.
+it first: with both, the module loads twice and the nine tools register twice.
 
 `zrb-board init-path` is gone: the profile names the module, and nothing loads the file by
 path any more. A profile still carrying `$(zrb-board init-path)` captures an empty string and
 prints the warning in your terminal.
 
-Eight auto-approved tools in `src/board/tools.py`:
+Nine auto-approved tools in `src/board/tools.py`:
 
 | Tool | What it does |
 |---|---|
@@ -150,6 +150,7 @@ Eight auto-approved tools in `src/board/tools.py`:
 | `BoardCreate` | create a new empty canvas board (409 if name exists) |
 | `BoardPatch` | incremental semantic edits (`rename`, `add_frame`, `add_node`, `add_note`, `add_markdown`, `add_diagram`, `connect`, `update`, `delete`, `layout`) with relative placement (`right_of:`, `below:`, `inside:`) and auto-sizing |
 | `BoardValidate` | check the geometry the agent cannot see: overlapping elements, children outside their frame, dangling arrow bindings, arrow labels on cards, arrows through unrelated cards, crossing arrows, cards whose text overflows, text too small to read at fit-to-screen — FAIL / WARN lines with element ids, optionally scoped to a frame or ids. `BoardPatch` also ends each reply with the findings about what it just touched (`validate: clean` when there are none) |
+| `BoardTransfer` | copy or move elements between boards (`ids` may include frames; children, labels, internal arrows, and images travel; fresh ids on collision; `place`: `auto`, `x,y`, `right_of:<id>`, `below:<id>`) |
 | `BoardSnapshot` | list exact local PNG paths for composited snapshots and pasted images |
 | `BoardRetireMarks` | retire handled nudge marks by `id` or timestamp watermark |
 
@@ -179,7 +180,7 @@ tools they describe. zrb lists it beside the core skills; an agent activates it 
 
 ## Use it from another agent
 
-The same eight tools are an MCP server on stdin/stdout, for an agent that is not zrb. Start
+The same nine tools are an MCP server on stdin/stdout, for an agent that is not zrb. Start
 the board, then point the client at it:
 
 ```json
@@ -197,7 +198,7 @@ The server needs the `mcp` package: `pip install "zrb-board[mcp]"`. Without it, 
 says so on stderr and exits 2.
 
 A zrb user must not add this to `mcp-config.json`: zrb already has `BoardState` and the other
-six through `board.zrb_init`, so they would appear twice — once native, once over MCP — and
+eight through `board.zrb_init`, so they would appear twice — once native, once over MCP — and
 the agent would pick between two identical tool names.
 
 ## API
@@ -211,6 +212,7 @@ the agent would pick between two identical tool names.
 | `PUT /api/boards/{name}` | save scene (reconciles concurrent edits by element version and GCs dropped assets) |
 | `DELETE /api/boards/{name}` | remove a board, its change log, snapshots, pending nudges, and unreferenced assets |
 | `POST /api/boards/{name}/patch` | apply semantic patch ops atomically |
+| `POST /api/boards/{name}/transfer` | `{target, ids, mode: copy\|move, place, actor}` — copy or move elements to another board; returns the id mapping, dropped arrows, and both revisions |
 | `GET /api/boards/{name}/map.md` | token-efficient zoomed-out digest (`?since_rev=...`) |
 | `GET /api/boards/{name}/zoom.md` | zoomed-in digest (`?target=f1` or `n1,n2` or `x,y,w,h`) |
 | `GET /api/boards/{name}/visuals` | list snapshots and pasted images with local paths |

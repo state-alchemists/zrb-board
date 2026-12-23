@@ -33,6 +33,7 @@ from board.store import (
     Store,
     UnknownStamp,
 )
+from board.transfer import TransferError
 
 STATIC_DIR = Path(__file__).parent / "static"
 DIST_DIR = STATIC_DIR / "dist"
@@ -67,6 +68,14 @@ class SaveBoardBody(BaseModel):
 class PatchBoardBody(BaseModel):
     ops: list[dict[str, Any]]
     rev: str = ""
+    actor: str = "agent"
+
+
+class TransferBody(BaseModel):
+    target: str
+    ids: list[str] | str
+    mode: str = "copy"
+    place: str = "auto"
     actor: str = "agent"
 
 
@@ -384,6 +393,22 @@ def _register_routes(app: FastAPI, store: Store) -> None:
             }
         )
 
+    @app.post("/api/boards/{name}/transfer")
+    def transfer_elements(name: str, body: TransferBody) -> dict[str, Any]:
+        try:
+            return store.transfer(
+                name,
+                body.target,
+                body.ids,
+                mode=body.mode,
+                place=body.place,
+                actor=body.actor,
+            )
+        except (BoardNotFound, InvalidName) as missing:
+            raise _not_found(str(missing.args[0] if missing.args else name)) from None
+        except (TransferError, InvalidAsset) as err:
+            raise HTTPException(status_code=422, detail=str(err)) from None
+
     @app.get("/api/boards/{name}/map.md", response_class=PlainTextResponse)
     def read_map(name: str, since_rev: str = Query(default="")) -> str:
         try:
@@ -565,7 +590,7 @@ zrb-board — an Excalidraw-backed collaborative whiteboard for a human and a co
     zrb-board -d           serve in the background, with a pid file and a log
     zrb-board stop         stop the background server
     zrb-board status       whether it is running, and whether it answers
-    zrb-board mcp          serve the eight tools over MCP on stdin/stdout
+    zrb-board mcp          serve the board's tools over MCP on stdin/stdout
     zrb-board --version    print the installed version
 """
 

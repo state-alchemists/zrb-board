@@ -295,6 +295,68 @@ def BoardValidate(name: str, scope: str = "", purpose: str = "") -> str:
     return _request("GET", _board_path(name, f"/validate.md{query}"))[1]
 
 
+def BoardTransfer(
+    source: str,
+    target: str,
+    ids: list[str] | str,
+    mode: str = "copy",
+    place: str = "auto",
+    purpose: str = "",
+) -> str:
+    """Copy or move elements from one board to another, keeping their layout and links.
+
+    Use this to split a big board into several or to gather cards onto one board; never
+    rewrite the scene files by hand. A frame id takes all of its children, bound text and
+    arrow labels travel with their shapes, and an arrow travels only when both of its ends
+    do (an arrow with one end left behind is dropped and reported). Pasted images keep
+    their stored file. Ids already taken on the target are replaced with fresh ones and the
+    mapping is returned. `move` deletes from the source only after the target is written.
+
+    Args:
+      source: Board to take elements from.
+      target: Board to put them on (it must already exist; see BoardCreate).
+      ids: Element or frame ids, as a list or one comma-separated string.
+      mode: `copy` leaves the source alone; `move` removes the elements from it.
+      place: Where the group lands on the target: `auto` (free space right of its content),
+        `x,y` (top-left, scene coordinates), `right_of:<id>`, or `below:<id>`.
+      purpose: One short phrase saying what this call is for.
+    """
+    res = _json(
+        "POST",
+        _board_path(source, "/transfer"),
+        {
+            "target": target,
+            "ids": ids,
+            "mode": mode,
+            "place": place,
+            "actor": BOARD_AUTHOR,
+        },
+    )
+    verb = "Moved" if res["mode"] == "move" else "Copied"
+    changed = {old: new for old, new in res["mapping"].items() if old != new}
+    roots = [
+        f"{old} -> {changed[old]}" if old in changed else old for old in res["ids"]
+    ]
+    where = res["placed"]
+    lines = [
+        f"{verb} {len(res['ids'])} element(s) ({res['count']} counting labels) from "
+        f"{res['source']} to {res['target']} at ({round(where['x'])},{round(where['y'])}):",
+        ", ".join(roots),
+    ]
+    if changed:
+        pairs = ", ".join(f"{old} -> {new}" for old, new in changed.items())
+        lines.append(f"Ids changed on {res['target']} because they were taken: {pairs}")
+    for line in res["dropped"]:
+        lines.append(f"Dropped {line}")
+    lines.extend(res.get("notes") or [])
+    if res["mode"] == "move":
+        lines.append(f"{res['source']} is now at rev {res['source_rev']}.")
+    else:
+        lines.append(f"{res['source']} is unchanged at rev {res['source_rev']}.")
+    lines.append(f"{res['target']} is now at rev {res['target_rev']}.")
+    return "\n".join(lines)
+
+
 def BoardSnapshot(name: str, target: str = "", purpose: str = "") -> str:
     """List local PNG file paths for composited board snapshots and pasted images.
 
