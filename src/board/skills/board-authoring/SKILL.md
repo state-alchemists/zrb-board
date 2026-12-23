@@ -63,7 +63,7 @@ A markdown card shows its first screen and scrolls the rest.
 - End the first screen on a full sentence. Scrollbars can hide, so cut text looks complete.
 - Keep a sentence under 25 words.
 - Use a table only for things compared, a list for parallel items, and prose for a chain of reasoning.
-- The digest marks each card `[fits]` or `[overflows: content X > card Y]`. On an overflow, shorten the card or split it. A card no browser has rendered yet has no measure; the validator then gives an estimate and says so.
+- The digest marks each card `[fits]` or `[overflows: content X > card Y]`. Overflow is allowed — the card scrolls and Read opens it whole — so the mark is not a defect; it says how much sits below the fold. A card no browser has rendered yet has no measure.
 
 ## What belongs on a board
 
