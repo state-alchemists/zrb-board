@@ -360,6 +360,9 @@ def push_overlapping(editor: SceneEditor, anchor_id: str, anchor: Bounds) -> lis
 
 
 def _shift(editor: SceneEditor, block: _Block, dx: float, dy: float) -> None:
+    old_bounds = {
+        member_id: measure_bounds(editor.by_id[member_id]) for member_id in block.members
+    }
     for member_id in sorted(block.members):
         element = editor.by_id[member_id]
         element["x"] = round(float(element["x"]) + dx, 1)
@@ -385,4 +388,5 @@ def _shift(editor: SceneEditor, block: _Block, dx: float, dy: float) -> None:
                 label["y"] = round(float(label["y"]) + dy, 1)
                 bump_element(label)
         else:
-            editor.recalc_arrow(arrow)
+            # One end stays put: keep the route, moving only the pushed end.
+            editor.recalc_arrow(arrow, old_bounds=old_bounds)

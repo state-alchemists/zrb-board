@@ -15,10 +15,12 @@ from board.scene.constants import (
 from board.scene.elements import bump_element
 from board.scene.errors import PatchError
 from board.scene.geometry import (
+    Bounds,
     bounds_overlap,
     compute_edge_anchors,
     measure_bounds,
 )
+from board.scene.reroute import Point, arrow_points, label_anchor, reroute
 
 
 class SceneEditor:
@@ -34,6 +36,11 @@ class SceneEditor:
         self.taken: set[str] = set(self.by_id.keys())
         self.aliases: dict[str, str] = {}
         self.summary: list[str] = []
+        # Elements that moved or resized, with their bounds before the first change, whose
+        # arrows have not followed yet. Arrows follow once the run of updates is over, so
+        # elements moved one after another by the same amount carry their arrows along
+        # instead of dragging them across the board in between.
+        self.pending_bounds: dict[str, Bounds] = {}
 
     def resolve_id(self, reference: str | None) -> str | None:
         if not reference:
@@ -303,11 +310,40 @@ class SceneEditor:
         text_element["frameId"] = container.get("frameId")
         bump_element(text_element)
 
-    def recalc_arrow(self, arrow: dict[str, Any]) -> None:
+    def place_arrow_label(
+        self,
+        arrow: dict[str, Any],
+        label: dict[str, Any],
+        center: Point | None,
+    ) -> None:
+        """Seat *label* on *arrow* after its text changed, leaving the arrow's route alone.
+
+        A label that was already placed keeps its *center*; a new one (no *center*) goes
+        where Excalidraw puts it, on the middle of the arrow.
+        """
+        if center is None:
+            points = arrow_points(arrow)
+            center = label_anchor(points) if points else (0.0, 0.0)
+        label["x"] = round(center[0] - float(label["width"]) / 2.0, 1)
+        label["y"] = round(center[1] - float(label["height"]) / 2.0, 1)
+        bump_element(label)
+
+    def recalc_arrow(
+        self,
+        arrow: dict[str, Any],
+        old_bounds: dict[str, Bounds] | None = None,
+    ) -> bool:
+        """Make *arrow* follow its bound elements; True when the arrow changed.
+
+        With *old_bounds* (element id -> bounds before the move; an id left out did not
+        move) the route is kept: see `board.scene.reroute`. When the route cannot be
+        kept, or *old_bounds* is not given, a bound arrow is redrawn straight between the
+        two edge anchors. A self loop has no straight form and is left alone then.
+        """
         source_id = (arrow.get("startBinding") or {}).get("elementId")
         target_id = (arrow.get("endBinding") or {}).get("elementId")
         if not source_id or not target_id:
-            return
+            return False
         source = self.by_id.get(str(source_id))
         target = self.by_id.get(str(target_id))
         if (
@@ -316,31 +352,105 @@ class SceneEditor:
             or source.get("isDeleted")
             or target.get("isDeleted")
         ):
-            return
+            return False
+        loop = str(source_id) == str(target_id)
+        if old_bounds is not None:
+            source_now, target_now = measure_bounds(source), measure_bounds(target)
+            points = reroute(
+                arrow_points(arrow),
+                old_bounds.get(str(source_id), source_now),
+                source_now,
+                old_bounds.get(str(target_id), target_now),
+                target_now,
+                loop=loop,
+            )
+            if points is not None:
+                return self._set_route(arrow, points, keep_label_offset=True)
+        if loop:
+            return False
         (start_x, start_y), (end_x, end_y) = compute_edge_anchors(source, target)
-        delta_x = round(end_x - start_x, 1)
-        delta_y = round(end_y - start_y, 1)
-        arrow["x"] = round(start_x, 1)
-        arrow["y"] = round(start_y, 1)
-        arrow["width"] = abs(delta_x)
-        arrow["height"] = abs(delta_y)
-        arrow["points"] = [[0, 0], [delta_x, delta_y]]
+        return self._set_route(
+            arrow,
+            [(start_x, start_y), (end_x, end_y)],
+            keep_label_offset=False,
+        )
+
+    def _set_route(
+        self,
+        arrow: dict[str, Any],
+        points: list[Point],
+        *,
+        keep_label_offset: bool,
+    ) -> bool:
+        """Write *points* (absolute) into *arrow* and bring its label along."""
+        before = arrow_points(arrow)
+        points = [(round(x, 1), round(y, 1)) for x, y in points]
+        if points == [(round(x, 1), round(y, 1)) for x, y in before]:
+            return False
+        start_x, start_y = points[0]
+        relative = [[round(x - start_x, 1), round(y - start_y, 1)] for x, y in points]
+        arrow["x"] = start_x
+        arrow["y"] = start_y
+        arrow["width"] = round(
+            max(p[0] for p in relative) - min(p[0] for p in relative), 1
+        )
+        arrow["height"] = round(
+            max(p[1] for p in relative) - min(p[1] for p in relative), 1
+        )
+        arrow["points"] = relative
         bump_element(arrow)
         label = self.find_bound_text(arrow)
         if label:
+            anchor_x, anchor_y = label_anchor(points)
+            offset_x = offset_y = 0.0
+            if keep_label_offset and before:
+                old_x, old_y = label_anchor(before)
+                offset_x = float(label["x"]) + float(label["width"]) / 2.0 - old_x
+                offset_y = float(label["y"]) + float(label["height"]) / 2.0 - old_y
             label["x"] = round(
-                start_x + delta_x / 2.0 - float(label["width"]) / 2.0, 1
+                anchor_x + offset_x - float(label["width"]) / 2.0, 1
             )
             label["y"] = round(
-                start_y + delta_y / 2.0 - float(label["height"]) / 2.0, 1
+                anchor_y + offset_y - float(label["height"]) / 2.0, 1
             )
             bump_element(label)
+        return True
 
-    def recalc_arrows_touching(self, element_id: str) -> None:
+    def defer_arrows(self, element_id: str, old_bounds: Bounds) -> None:
+        """Note that *element_id* changed bounds; `flush_arrows` moves its arrows."""
+        self.pending_bounds.setdefault(element_id, old_bounds)
+
+    def flush_arrows(self) -> None:
+        """Move the arrows bound to every element noted by `defer_arrows`."""
+        if not self.pending_bounds:
+            return
+        old_bounds, self.pending_bounds = self.pending_bounds, {}
+        changed: list[str] = []
+        for arrow in self.elements:
+            if arrow.get("isDeleted") or arrow.get("type") != "arrow":
+                continue
+            ends = {
+                (arrow.get("startBinding") or {}).get("elementId"),
+                (arrow.get("endBinding") or {}).get("elementId"),
+            }
+            if ends & old_bounds.keys() and self.recalc_arrow(arrow, old_bounds):
+                changed.append(str(arrow["id"]))
+        if changed:
+            self.summary.append(f"~ arrows followed: {', '.join(changed)}")
+
+    def recalc_arrows_touching(
+        self,
+        element_id: str,
+        old_bounds: dict[str, Bounds] | None = None,
+    ) -> list[str]:
+        """Update the arrows bound to *element_id*; the ids of those that changed."""
+        changed: list[str] = []
         for element in self.elements:
             if element.get("isDeleted") or element.get("type") != "arrow":
                 continue
             source_id = (element.get("startBinding") or {}).get("elementId")
             target_id = (element.get("endBinding") or {}).get("elementId")
             if source_id == element_id or target_id == element_id:
-                self.recalc_arrow(element)
+                if self.recalc_arrow(element, old_bounds):
+                    changed.append(str(element["id"]))
+        return changed

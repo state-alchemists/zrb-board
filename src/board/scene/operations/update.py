@@ -19,7 +19,7 @@ from board.scene.elements import (
     resolve_colors,
 )
 from board.scene.errors import PatchError
-from board.scene.geometry import create_unique_id
+from board.scene.geometry import Bounds, create_unique_id, measure_bounds
 from board.scene.operations.board import BOARD_NAME_PATTERN
 from board.scene.text import measure_text, wrap_text
 
@@ -32,6 +32,7 @@ def update_element(editor: SceneEditor, operation: dict[str, Any]) -> None:
     element_id = str(element["id"])
     is_markdown = is_markdown_card(element)
     is_board = is_board_card(element)
+    old_bounds = measure_bounds(element)
 
     _update_content(element, operation, is_markdown, is_board)
     _update_color(element, operation)
@@ -42,7 +43,7 @@ def update_element(editor: SceneEditor, operation: dict[str, Any]) -> None:
     )
     _update_size(element, operation)
     _move_element(editor, element, operation)
-    _refresh_dependents(editor, element, element_id)
+    _refresh_dependents(editor, element, element_id, old_bounds)
     editor.summary.append(f"~ updated [{element_id}]")
 
 
@@ -166,6 +167,14 @@ def _update_container_text(
 ) -> None:
     wrapped_text = wrap_text(new_text)
     child = editor.find_bound_text(container)
+    old_center = (
+        (
+            float(child["x"]) + float(child["width"]) / 2.0,
+            float(child["y"]) + float(child["height"]) / 2.0,
+        )
+        if child
+        else None
+    )
     font_size = int((child or {}).get("fontSize") or DEFAULT_FONT_SIZE)
     text_width, text_height = measure_text(wrapped_text, font_size)
     if child is None:
@@ -191,7 +200,7 @@ def _update_container_text(
         )
         editor.center_text_in(container, child)
     else:
-        editor.recalc_arrow(container)
+        editor.place_arrow_label(container, child, old_center)
 
 
 def _create_bound_text(
@@ -263,11 +272,20 @@ def _move_element(
 
 
 def _refresh_dependents(
-    editor: SceneEditor, element: dict[str, Any], element_id: str
+    editor: SceneEditor,
+    element: dict[str, Any],
+    element_id: str,
+    old_bounds: Bounds,
 ) -> None:
+    """Re-centre the element's text, and queue its arrows if it moved or resized.
+
+    An update that left the bounds alone (colour, title, markdown, shape) touches no
+    arrow. The queued arrows follow in `SceneEditor.flush_arrows`.
+    """
     bump_element(element)
     child = editor.find_bound_text(element)
     if child and element.get("type") != "arrow":
         editor.center_text_in(element, child)
-    editor.recalc_arrows_touching(element_id)
+    if measure_bounds(element) != old_bounds:
+        editor.defer_arrows(element_id, old_bounds)
     editor.expand_frame_to_fit(element.get("frameId"), element)

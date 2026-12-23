@@ -52,7 +52,10 @@ Markdown cards as standard Excalidraw `embeddable` elements (`customData.kind = 
   embeddable plus `validateEmbeddable`, which is exactly what a card is.
 - A frame drag moves the cards inside it and redraws nothing, so every save re-anchors the
   arrows left behind (`scene/anchors.py`). An arrow already sitting on its two elements is left
-  untouched, which keeps a hand-laid elbow as it was drawn.
+  untouched, which keeps a hand-laid elbow as it was drawn. An arrow that must follow keeps its
+  route (`scene/reroute.py`): translated when both ends moved together, otherwise only the moved
+  ends slide along their edge (and the next waypoint with them); a self loop is warped with its
+  box. `update` moves arrows only when the element's bounds changed.
 - Because raw Markdown source lives in `customData.markdown`, the agent reads tables,
   checklists, and Mermaid diagrams losslessly via `BoardZoom` with zero OCR.
 - The agent cannot see whether a card's text overflows its box, and the server only estimates

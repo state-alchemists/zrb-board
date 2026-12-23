@@ -66,5 +66,9 @@ def apply_patch(
             raise PatchError(
                 f"op[{index}] has unknown op {kind!r}; expected one of: {allowed}"
             )
+        if kind != "update":
+            # Arrows catch up with moved elements before any other operation reads them.
+            editor.flush_arrows()
         handler(editor, operation)
+    editor.flush_arrows()
     return editor.elements, editor.summary
