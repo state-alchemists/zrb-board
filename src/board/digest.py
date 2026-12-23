@@ -318,7 +318,10 @@ def _format_node_line(
                 f"[{_markdown_summary(md)}]{_fit_note(el, full=False)}"
             )
         if not md.strip():
-            return f"- [{eid}] markdown{quoted} {_fmt_box(box)} (empty)"
+            return (
+                f"- [{eid}] markdown{quoted} {_fmt_box(box)}"
+                f"{_fit_note(el, full=True)} (empty)"
+            )
         fence = _markdown_fence(md)
         body = "\n    ".join(md.splitlines())
         return (
