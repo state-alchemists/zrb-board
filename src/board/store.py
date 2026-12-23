@@ -492,8 +492,8 @@ class Store:
                 merged_elements = list(elements)
 
             # A frame drag moves its cards without redrawing the arrows bound to
-            # them, so every save re-anchors the ones left behind.
-            merged_elements = reanchor_stranded_arrows(merged_elements)
+            # them, so every save re-anchors the ones left behind, keeping their routes.
+            merged_elements = reanchor_stranded_arrows(merged_elements, current.elements)
 
             new_title = (title.strip() or current.title) if title is not None else current.title
             merged_state = {**current.app_state, **self._filter_app_state(app_state or {})}

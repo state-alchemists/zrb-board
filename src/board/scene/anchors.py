@@ -169,20 +169,29 @@ def is_stranded(
     return False
 
 
-def reanchor_stranded_arrows(elements: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def reanchor_stranded_arrows(
+    elements: list[dict[str, Any]],
+    previous: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
     """Return *elements* with every stranded arrow redrawn onto its bindings.
 
     An arrow already sitting on its two elements is returned untouched, which is
     what keeps a hand-laid diagram — one drawn as an elbow or a curve — as it was
     drawn rather than flattened to a straight line.
+
+    *previous* is the scene as last stored. With it the pass knows how far each element
+    moved, so a stranded arrow keeps its route: it is carried along with elements that
+    moved together (a dragged frame) and otherwise only its ends follow. Without it, or
+    when its elements did not move, a stranded arrow is redrawn straight.
     """
     editor = SceneEditor(elements)
+    old_bounds = _previous_bounds(previous)
     for arrow in editor.elements:
         if arrow.get("isDeleted") or arrow.get("type") != "arrow":
             continue
         source_id = (arrow.get("startBinding") or {}).get("elementId")
         target_id = (arrow.get("endBinding") or {}).get("elementId")
-        if not source_id or not target_id or str(source_id) == str(target_id):
+        if not source_id or not target_id:
             continue
         source = editor.by_id.get(str(source_id))
         target = editor.by_id.get(str(target_id))
@@ -191,5 +200,21 @@ def reanchor_stranded_arrows(elements: list[dict[str, Any]]) -> list[dict[str, A
         if source.get("isDeleted") or target.get("isDeleted"):
             continue
         if is_stranded(arrow, source, target):
-            editor.recalc_arrow(arrow)
+            moved = any(
+                old_bounds.get(str(end_id), measure_bounds(end)) != measure_bounds(end)
+                for end_id, end in ((source_id, source), (target_id, target))
+            )
+            editor.recalc_arrow(arrow, old_bounds if moved else None)
     return editor.elements
+
+
+def _previous_bounds(
+    previous: list[dict[str, Any]] | None,
+) -> dict[str, Bounds]:
+    return {
+        str(element["id"]): measure_bounds(element)
+        for element in previous or []
+        if "id" in element
+        and not element.get("isDeleted")
+        and element.get("type") not in ("arrow", "line")
+    }
