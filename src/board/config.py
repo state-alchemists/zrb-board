@@ -22,6 +22,7 @@ Every setting is `$<prefix>_BOARD_<NAME>`:
     NUDGE         `1` lets a canvas mark start a turn on its own; off by default
     NUDGE_EVERY   seconds between looks at the inbox, 5 by default
     NUDGE_SETTLE  seconds of no new marks before a turn starts, 10 by default
+    COLLAPSE_BELOW  zoom under which a card draws only its title, 0.6 by default
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 DEFAULT_NUDGE_EVERY = 5.0
 DEFAULT_NUDGE_SETTLE = 10.0
+DEFAULT_COLLAPSE_BELOW = 0.6
 DEFAULT_AGENT_NAME = "agent"
 DEFAULT_USER_NAME = "user"
 
@@ -133,6 +135,20 @@ def nudge_settle() -> float:
         return float(said) if said else DEFAULT_NUDGE_SETTLE
     except ValueError:
         return DEFAULT_NUDGE_SETTLE
+
+
+def collapse_below() -> float:
+    """The zoom under which a card draws only its title.
+
+    A zoom is between 0 and 1, so a value outside that is a typo: it falls back
+    to the default rather than leaving every card blank or every body drawn.
+    """
+    said = env_get("COLLAPSE_BELOW").strip()
+    try:
+        value = float(said) if said else DEFAULT_COLLAPSE_BELOW
+    except ValueError:
+        return DEFAULT_COLLAPSE_BELOW
+    return value if 0 < value <= 1 else DEFAULT_COLLAPSE_BELOW
 
 
 def url() -> str:

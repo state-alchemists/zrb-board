@@ -6,6 +6,7 @@ def test_board_crud_and_patch_flow(client, monkeypatch):
     cfg = client.get("/api/config").json()
     assert cfg["agentName"] == "Atlas"
     assert cfg["userName"] == "user"
+    assert cfg["collapseBelow"] == 0.6
 
     assert client.get("/api/boards").json() == {"boards": []}
 

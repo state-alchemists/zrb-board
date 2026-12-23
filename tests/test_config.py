@@ -60,6 +60,18 @@ def test_the_url_is_where_you_connect_not_where_it_binds(monkeypatch):
         assert config.url() == reached, bound
 
 
+def test_the_collapse_zoom_is_where_a_card_becomes_a_title(monkeypatch):
+    monkeypatch.delenv("ZRB_BOARD_COLLAPSE_BELOW", raising=False)
+    assert config.collapse_below() == 0.6
+    monkeypatch.setenv("ZRB_BOARD_COLLAPSE_BELOW", "0.45")
+    assert config.collapse_below() == 0.45
+    # A zoom is between 0 and 1; anything else is a typo, not a threshold, and a
+    # bad value must not hide every card body.
+    for nonsense in ("", "nonsense", "0", "-1", "2", "65%"):
+        monkeypatch.setenv("ZRB_BOARD_COLLAPSE_BELOW", nonsense)
+        assert config.collapse_below() == 0.6, nonsense
+
+
 def test_the_server_builds_its_store_from_the_configuration(monkeypatch, tmp_path):
     monkeypatch.setenv("ZRB_BOARD_HOME", str(tmp_path))
     from board.app import create_app

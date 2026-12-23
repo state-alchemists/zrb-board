@@ -321,6 +321,19 @@ test('collapseBucket is null while the bodies are worth drawing', () => {
   assert.equal(collapseBucket('nonsense'), null);
 });
 
+test('collapseBucket takes the threshold from its second argument', () => {
+  // The board's own default is a title below 60% zoom.
+  assert.equal(collapseBucket(0.5), 0.5);
+  // A looser threshold keeps drawing bodies further out.
+  assert.equal(collapseBucket(0.5, 0.4), null);
+  assert.equal(collapseBucket(0.31, 0.4), 0.32);
+  // A threshold that cannot be a zoom falls back to the default rather than
+  // hiding every card body.
+  assert.equal(collapseBucket(0.5, 0), 0.5);
+  assert.equal(collapseBucket(0.5, 'nonsense'), 0.5);
+  assert.equal(collapseBucket(0.5, undefined), 0.5);
+});
+
 test('collapseBucket quantises a zoomed-out camera to steps of 0.02', () => {
   assert.equal(collapseBucket(0.34), 0.34);
   assert.equal(collapseBucket(0.331), 0.34);

@@ -84,6 +84,7 @@ Every setting is `$ZRB_BOARD_<NAME>` (with `ZRB` read from `_ZRB_ENV_PREFIX`):
 | `ZRB_BOARD_NUDGE` | unset — off | `1` lets a canvas nudge start a chat turn automatically |
 | `ZRB_BOARD_NUDGE_EVERY` | `5` | seconds between trigger checks |
 | `ZRB_BOARD_NUDGE_SETTLE` | `10` | seconds of quiet before a nudge starts a turn |
+| `ZRB_BOARD_COLLAPSE_BELOW` | `0.6` | canvas zoom under which a card draws only its title |
 
 ## Run it in the background
 
