@@ -32,6 +32,19 @@ def test_the_description_names_the_work_not_the_topic():
     assert text.startswith("---\nname: board-authoring\n")
 
 
+def test_the_description_triggers_on_drawing_diagrams():
+    description = _description(SKILL_PATH.read_text(encoding="utf-8")).lower()
+    for word in ("diagram", "flow", "architecture"):
+        assert word in description
+
+
+def test_the_body_names_the_process_and_the_tools_it_relies_on():
+    text = SKILL_PATH.read_text(encoding="utf-8")
+    for name in ("add_diagram", "BoardValidate", "BoardTransfer", "overflows"):
+        assert name in text
+    assert len(text.splitlines()) < 140
+
+
 def test_the_package_registers_the_skill_from_its_own_init():
     source = (Path(board.__file__).with_name("zrb_init.py")).read_text(encoding="utf-8")
     assert "skill_registry.add_skill" in source

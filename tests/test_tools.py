@@ -142,3 +142,10 @@ def test_board_transfer_reports_copies_ids_dropped_arrows_and_revisions(wired_to
     assert "Copied 1 element(s)" in dropped
     assert "Dropped arrow ab is bound to" in dropped
     assert "small is unchanged at rev" in dropped
+
+
+def test_patch_and_state_docs_point_at_the_authoring_skill():
+    from board import tools
+
+    assert "`board-authoring` skill" in tools.BoardPatch.__doc__
+    assert "`board-authoring` skill" in tools.BoardState.__doc__

@@ -86,7 +86,8 @@ class Mark:
             read_hint = f"Inspect with BoardMap({bname})."
 
         lines.append(
-            f"\n{read_hint} Reply directly on the canvas with BoardPatch({bname}, [...]) "
+            f"\n{read_hint} Before drawing or restructuring, activate the `board-authoring` skill. "
+            f"Reply directly on the canvas with BoardPatch({bname}, [...]) "
             f"(e.g. add_note beside the target, add_markdown for tables/checklists/mermaid, "
             f"add_node, connect, or layout), keep your chat message brief, and then retire this mark: {retire}."
         )

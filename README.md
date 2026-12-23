@@ -174,8 +174,9 @@ Keep node text short (the patch summary warns past ~12 words) and put detail in 
 
 The same module registers the **board-authoring skill**
 (`src/board/skills/board-authoring/SKILL.md`). It teaches an agent how to read and lay out a
-board — one frame per question, a card whose claim fits its first screen, arrows that stay
-inside their frame — and it ships in the package, so the instructions cannot drift from the
+board — a drawing process, one frame per question, a card whose claim fits its first screen,
+diagram nodes that are labels, arrows that stay inside their frame. `BoardState`,
+`BoardPatch` and the nudge prompt point at it. It ships in the package, so the instructions cannot drift from the
 tools they describe. zrb lists it beside the core skills; an agent activates it by name.
 
 ## Use it from another agent

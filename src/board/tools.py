@@ -121,7 +121,8 @@ def BoardState(purpose: str = "") -> str:
     """Look at the board workspace: pending nudges and every canvas board with its frames.
 
     Call this first whenever the user mentions the board — the board names it prints
-    are what BoardMap, BoardZoom, and BoardPatch take.
+    are what BoardMap, BoardZoom, and BoardPatch take. Before drawing or restructuring a
+    board, activate the `board-authoring` skill.
 
     Args:
       purpose: One short phrase saying what this call is for (ignored by the server).
@@ -198,6 +199,8 @@ def BoardPatch(
     purpose: str = "",
 ) -> str:
     """Apply incremental semantic edits to a canvas board without rewriting the whole scene.
+
+    Before drawing or restructuring a board, activate the `board-authoring` skill.
 
     Supported operations in `ops`:
       - {"op": "rename", "title": "What the board is about now"}
