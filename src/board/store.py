@@ -585,6 +585,13 @@ class Store:
             )
             verb = "copied" if mode == "copy" else "moved"
             count = len(plan.roots)
+            # Both resulting scenes are computed before anything is written, so a
+            # selection or patch problem never leaves a half-done transfer behind.
+            remaining: list[dict[str, Any]] = []
+            if mode == "move":
+                remaining, _ = apply_patch(
+                    src.elements, [{"op": "delete", "ids": plan.selected}]
+                )
             new_target, _ = self.save(
                 target,
                 elements=[*tgt.elements, *plan.elements],
@@ -595,16 +602,32 @@ class Store:
             )
             source_rev = src.rev
             if mode == "move":
-                remaining, _ = apply_patch(
-                    src.elements, [{"op": "delete", "ids": plan.selected}]
-                )
-                new_source, _ = self.save(
-                    source,
-                    elements=remaining,
-                    actor=actor,
-                    merge=False,
-                    extra_changes=[f"- {verb} {count} element(s) to board {target}"],
-                )
+                try:
+                    new_source, _ = self.save(
+                        source,
+                        elements=remaining,
+                        actor=actor,
+                        merge=False,
+                        extra_changes=[f"- {verb} {count} element(s) to board {target}"],
+                    )
+                except Exception:
+                    # Without the source delete a move would silently be a copy, and a
+                    # retry would duplicate the content: put the target back as it was.
+                    try:
+                        self.save(
+                            target,
+                            elements=tgt.elements,
+                            files=tgt.files,
+                            actor=actor,
+                            merge=False,
+                            extra_changes=[
+                                f"~ rolled back the move of {count} element(s) from "
+                                f"board {source}, which failed"
+                            ],
+                        )
+                    except Exception:
+                        pass  # the original failure is the one worth raising
+                    raise
                 source_rev = new_source.rev
             return {
                 "mode": mode,

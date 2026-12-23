@@ -270,6 +270,50 @@ def test_failed_target_write_leaves_the_source_untouched(split, monkeypatch):
     assert store.events("big", since_rev=before_big.rev) == []
 
 
+def test_failed_source_write_rolls_the_target_back(store, monkeypatch):
+    store.create("a")
+    store.create("b")
+    asset = store.save_asset_data_url(TINY_PNG_DATA_URL)
+    image = {"id": "img", "type": "image", "fileId": "fid", "x": 5, "y": 5, "width": 40,
+             "height": 40, "version": 1, "versionNonce": 1, "isDeleted": False}
+    store.save(
+        "a",
+        elements=[image, {**image, "id": "other", "fileId": None, "type": "rectangle", "x": 300}],
+        files={"fid": {"id": "fid", "assetId": asset["assetId"], "mimeType": "image/png"}},
+    )
+    store.save("b", elements=[{**image, "id": "keep", "fileId": None, "type": "rectangle"}])
+    before_a, before_b = store.read("a"), store.read("b")
+    queue = store.subscribe("b")
+    real_save = store.save
+
+    def failing_save(name, *args, **kwargs):
+        if name == "a":
+            raise OSError("disk full")
+        return real_save(name, *args, **kwargs)
+
+    monkeypatch.setattr(store, "save", failing_save)
+    with pytest.raises(OSError, match="disk full"):
+        store.transfer("a", "b", ["img"], mode="move", actor="tara")
+
+    after_a, after_b = store.read("a"), store.read("b")
+    assert after_a.elements == before_a.elements and after_a.files == before_a.files
+    assert after_b.elements == before_b.elements and after_b.files == before_b.files
+    assert after_b.rev == before_b.rev
+    assert store.asset_path(asset["assetId"]) is not None
+    # the copy and its rollback are both on the log and were both published to open browsers
+    events = store.events("b")
+    assert [e["rev"] for e in events][-1] == before_b.rev
+    assert events[-2]["rev"] != before_b.rev
+    assert any("rolled back" in line for line in events[-1]["changes"])
+    assert queue.get_nowait()["rev"] != before_b.rev
+    assert queue.get_nowait()["rev"] == before_b.rev
+    # a retry once the disk recovers moves it exactly once
+    monkeypatch.setattr(store, "save", real_save)
+    store.transfer("a", "b", ["img"], mode="move")
+    assert [el["id"] for el in store.read("b").active_elements()].count("img") == 1
+    assert "img" not in _active(store.read("a"))
+
+
 def test_http_route_and_error_statuses(client, split):
     store = split
     ok = client.post(
