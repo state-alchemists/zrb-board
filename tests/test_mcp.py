@@ -1,4 +1,4 @@
-"""The same eight tools, over MCP, answered by the functions zrb already registers.
+"""The same nine tools, over MCP, answered by the functions zrb already registers.
 
 The failure this guards against is a second hand-written copy of the tools drifting from
 `board.tools`; nothing at import time would notice. So a tool call goes through a real MCP
@@ -24,6 +24,7 @@ TOOL_NAMES = [
     "BoardPatch",
     "BoardValidate",
     "BoardSnapshot",
+    "BoardTransfer",
     "BoardRetireMarks",
 ]
 

@@ -25,6 +25,8 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from board.scene.anchors import reanchor_stranded_arrows
+from board.scene.patch import apply_patch
+from board.transfer import TRANSFER_MODES, TransferError, parse_ids, plan_transfer
 
 NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 ASSET_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
@@ -478,6 +480,7 @@ class Store:
         title: str | None = None,
         actor: str = "user",
         merge: bool = True,
+        extra_changes: list[str] | None = None,
     ) -> tuple[Board, list[str]]:
         with self._lock:
             current = self.read(name)
@@ -514,7 +517,7 @@ class Store:
             }
             dropped_assets = old_assets - new_assets
 
-            changes = diff_elements(current.elements, merged_elements)
+            changes = [*(extra_changes or []), *diff_elements(current.elements, merged_elements)]
             if new_title != current.title:
                 changes = [f'~ renamed the board to "{new_title}"', *changes]
             new_rev = scene_rev(merged_elements, new_title)
@@ -550,6 +553,95 @@ class Store:
                 },
             )
             return board, changes
+
+    def transfer(
+        self,
+        source: str,
+        target: str,
+        ids: Any,
+        mode: str = "copy",
+        place: str = "auto",
+        actor: str = "agent",
+    ) -> dict[str, Any]:
+        """Copy or move elements from board *source* into board *target*.
+
+        The target is written first; a move deletes from the source only after that write
+        succeeded, so a failure leaves the source as it was. Both writes happen under the
+        store lock, as new revisions with change-log events and live-sync publications.
+        """
+        mode = (mode or "copy").strip().lower()
+        if mode not in TRANSFER_MODES:
+            raise TransferError(f"mode must be one of: {', '.join(TRANSFER_MODES)}")
+        if source == target:
+            raise TransferError(
+                "source and target are the same board; use BoardPatch to rearrange one board"
+            )
+        wanted = parse_ids(ids)
+        with self._lock:
+            src = self.read(source)
+            tgt = self.read(target)
+            plan = plan_transfer(
+                src.elements, src.files, tgt.elements, tgt.files, wanted, place
+            )
+            verb = "copied" if mode == "copy" else "moved"
+            count = len(plan.roots)
+            # Both resulting scenes are computed before anything is written, so a
+            # selection or patch problem never leaves a half-done transfer behind.
+            remaining: list[dict[str, Any]] = []
+            if mode == "move":
+                remaining, _ = apply_patch(
+                    src.elements, [{"op": "delete", "ids": plan.selected}]
+                )
+            new_target, _ = self.save(
+                target,
+                elements=[*tgt.elements, *plan.elements],
+                files=plan.files,
+                actor=actor,
+                merge=False,
+                extra_changes=[f"+ {verb} {count} element(s) here from board {source}"],
+            )
+            source_rev = src.rev
+            if mode == "move":
+                try:
+                    new_source, _ = self.save(
+                        source,
+                        elements=remaining,
+                        actor=actor,
+                        merge=False,
+                        extra_changes=[f"- {verb} {count} element(s) to board {target}"],
+                    )
+                except Exception:
+                    # Without the source delete a move would silently be a copy, and a
+                    # retry would duplicate the content: put the target back as it was.
+                    try:
+                        self.save(
+                            target,
+                            elements=tgt.elements,
+                            files=tgt.files,
+                            actor=actor,
+                            merge=False,
+                            extra_changes=[
+                                f"~ rolled back the move of {count} element(s) from "
+                                f"board {source}, which failed"
+                            ],
+                        )
+                    except Exception:
+                        pass  # the original failure is the one worth raising
+                    raise
+                source_rev = new_source.rev
+            return {
+                "mode": mode,
+                "source": source,
+                "target": target,
+                "ids": plan.roots,
+                "count": len(plan.elements),
+                "mapping": plan.mapping,
+                "dropped": plan.dropped,
+                "notes": plan.notes,
+                "placed": {"x": plan.x, "y": plan.y},
+                "source_rev": source_rev,
+                "target_rev": new_target.rev,
+            }
 
     def remove(self, name: str) -> dict[str, Any]:
         with self._lock:

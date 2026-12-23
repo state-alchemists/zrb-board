@@ -1,4 +1,4 @@
-"""The board's zrb side: registers eight spatial whiteboard tools, the nudge trigger, and the
+"""The board's zrb side: registers nine spatial whiteboard tools, the nudge trigger, and the
 board-authoring skill.
 
     export ZRB_INIT_MODULES="${ZRB_INIT_MODULES:+$ZRB_INIT_MODULES,}board.zrb_init"
@@ -24,6 +24,7 @@ from board.tools import (
     BoardSnapshot,
     BoardState,
     BoardValidate,
+    BoardTransfer,
     BoardZoom,
 )
 
@@ -47,6 +48,7 @@ for tool in (
     BoardPatch,
     BoardValidate,
     BoardSnapshot,
+    BoardTransfer,
     BoardRetireMarks,
 ):
     llm_chat.append_tool(tool)

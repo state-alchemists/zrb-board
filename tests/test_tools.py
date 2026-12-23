@@ -44,6 +44,7 @@ def test_all_eight_tools_validate_with_pydantic_ai_including_purpose():
         tools.BoardPatch,
         tools.BoardValidate,
         tools.BoardSnapshot,
+        tools.BoardTransfer,
         tools.BoardRetireMarks,
     )
     for fn in all_tools:
@@ -117,3 +118,27 @@ def test_board_patch_renames_the_board(wired_tools):
     )
     assert "renamed the board to 'Atlas, renamed'" in renamed
     assert "atlas — Atlas, renamed" in wired_tools.BoardState()
+
+
+def test_board_transfer_reports_copies_ids_dropped_arrows_and_revisions(wired_tools):
+    wired_tools.BoardCreate("big")
+    wired_tools.BoardCreate("small")
+    wired_tools.BoardPatch(
+        "big",
+        ops=[
+            {"op": "add_node", "id": "a", "text": "A"},
+            {"op": "add_node", "id": "b", "text": "B", "place": "right_of:a"},
+            {"op": "connect", "from": "a", "to": "b", "id": "ab"},
+        ],
+    )
+    wired_tools.BoardPatch("small", ops=[{"op": "add_node", "id": "a", "text": "Taken"}])
+
+    said = wired_tools.BoardTransfer("big", "small", "a, b", mode="move", purpose="split")
+    assert said.startswith("Moved 3 element(s)")
+    assert "a -> a-2" in said
+    assert "big is now at rev" in said and "small is now at rev" in said
+
+    dropped = wired_tools.BoardTransfer("small", "big", ["a-2"], purpose="back")
+    assert "Copied 1 element(s)" in dropped
+    assert "Dropped arrow ab is bound to" in dropped
+    assert "small is unchanged at rev" in dropped

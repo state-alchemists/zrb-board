@@ -139,6 +139,7 @@ The server is one package, split by responsibility:
 
 - `app.py` — HTTP routes, request models, and the CLI.
 - `store.py` — board files, externalized assets, snapshots, events, inbox, and live streams.
+- `transfer.py` — plans a copy or move of elements between boards (selection, fresh ids, placement); `Store.transfer` writes it.
 - `scene/` — Excalidraw scene construction and semantic patches:
   - `patch.py` — the public `apply_patch` entry point, and `split_title_operation`, which
     lifts a `rename` out because a title is the board's, not an element's.
