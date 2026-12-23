@@ -1,5 +1,5 @@
 """The board's tools for an LLM agent: spatial overview, zoom, incremental canvas patching,
-visual inspection paths, and nudge retirement.
+geometry validation, visual inspection paths, and nudge retirement.
 
 These speak the board's HTTP API so `board.app` runs without zrb installed.
 Every tool accepts `purpose: str = ""` so zrb's narrator argument is never rejected.
@@ -97,6 +97,24 @@ def _marks_waiting(inbox: list[str]) -> list[str]:
         count_part = f" ×{entry['count']}" if entry["count"] > 1 else ""
         lines.append(f"- {name}{count_part} — newest {entry['newest']} ({entry['last'][:120]})")
     return lines or ["(no marks waiting)"]
+
+
+PATCH_FINDING_LINES = 10
+
+
+def _findings_summary(findings: list[dict[str, Any]] | None) -> str:
+    """The validation of what a patch touched: a few lines, then a pointer to the rest."""
+    if not findings:
+        return "validate: clean"
+    shown = [
+        f"validate: {f['severity']} [{', '.join(f.get('ids') or [])}] {f['message']}"
+        for f in findings[:PATCH_FINDING_LINES]
+    ]
+    if len(findings) > PATCH_FINDING_LINES:
+        shown.append(
+            f"+{len(findings) - PATCH_FINDING_LINES} more — call BoardValidate"
+        )
+    return "\n".join(shown)
 
 
 def BoardState(purpose: str = "") -> str:
@@ -208,6 +226,10 @@ def BoardPatch(
     board is a level of another board: the tile shows the target's title and size, and
     clicking it opens that board. `update` retargets one with `"board": "<name>"`.
 
+    The reply ends with `validate:` lines: the geometry problems (FAIL / WARN) that involve
+    what this call created or changed, or `validate: clean`. Fix FAIL lines before moving on;
+    BoardValidate gives the whole board's picture.
+
     `rename` changes the board's own title rather than an element, so it is the one
     operation that names no id. Send it at most once per call; a rename and element
     edits in one call land in one revision.
@@ -241,7 +263,27 @@ def BoardPatch(
             f"Call BoardMap({name!r}, since_rev={rev!r}) to see changes, then retry."
         )
     applied = "\n".join(res.get("applied") or [])
-    return f"Patched {name} -> rev {res['rev']}:\n{applied}"
+    return f"Patched {name} -> rev {res['rev']}:\n{applied}\n{_findings_summary(res.get('findings'))}"
+
+
+def BoardValidate(name: str, scope: str = "", purpose: str = "") -> str:
+    """Check a board's geometry, the way a person would by looking at it.
+
+    You cannot see the rendered board, so patches can succeed while leaving overlapping
+    elements, arrow labels on cards, arrows through unrelated cards, text taller than its
+    card, or text too small to read at fit-to-screen. This lists them: FAIL (broken, fix
+    it) and WARN (reads badly), with element ids. BoardPatch already summarises the
+    findings that involve what it just touched; call this for the whole picture before
+    you call a board done.
+
+    Args:
+      name: Board name.
+      scope: Optional frame id, element id, or comma-separated ids to check only what
+        involves them (a frame covers everything inside it); empty checks the whole board.
+      purpose: One short phrase saying what this call is for.
+    """
+    query = f"?scope={urllib.parse.quote(scope)}" if scope else ""
+    return _request("GET", _board_path(name, f"/validate.md{query}"))[1]
 
 
 def BoardSnapshot(name: str, target: str = "", purpose: str = "") -> str:

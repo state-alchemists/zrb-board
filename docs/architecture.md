@@ -85,7 +85,14 @@ Instead of asking an LLM to emit 40-field Excalidraw JSON or compute pixel coord
 - Arrows bind cleanly edge-to-edge (`startBinding` / `endBinding`) and recalculate when
   connected nodes move or lay out.
 - Relative placement (`right_of:<id>`, `below:<id>`, `inside:<frame_id>`, `auto`) and a
-  layered topological auto-layout (`layout`) prevent overlapping piles of boxes.
+  layered topological auto-layout (`layout`) prevent overlapping piles of boxes. When no
+  free spot is within reach, the element is placed where it overlaps least and the patch
+  result says so.
+- `BoardValidate` (`GET /api/boards/{name}/validate.md`) checks the geometry the agent
+  cannot see (`scene/validate.py`): overlaps, children outside frames, dangling bindings
+  (FAIL); arrow labels on cards, arrows through unrelated cards, crossings, card text
+  overflow, and text unreadably small at fit-to-screen (WARN). Every patch reply carries
+  the findings that involve the elements it created or changed.
 
 ## 5. Per-element reconciliation + live sync
 
@@ -121,6 +128,7 @@ The server is one package, split by responsibility:
     lifts a `rename` out because a title is the board's, not an element's.
   - `editor.py` — the mutable scene copy, placement, and dependent-element updates.
   - `elements.py`, `geometry.py`, `text.py` — element factories and shared measurements.
+  - `validate.py` — the geometry checks behind `BoardValidate` and the patch summary.
   - `operations/` — one focused module per element operation (`add_frame`, `add_node`,
     `add_note`, `add_markdown`, `connect`, `update`, `delete`, and `layout`).
 - `digest.py` — token-efficient `BoardMap` / `BoardZoom` text.

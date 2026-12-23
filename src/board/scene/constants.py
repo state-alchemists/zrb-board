@@ -21,6 +21,10 @@ PALETTE: dict[str, tuple[str, str]] = {
 DEFAULT_GAP = 72
 FRAME_PAD = 40
 FRAME_HEADER_PAD = 48
+# Clearance kept around a placed element, and how many rings of positions around the start
+# the placement search tries before it gives up and warns.
+PLACEMENT_PADDING = 16.0
+PLACEMENT_RINGS = 12
 DEFAULT_FONT_SIZE = 18
 LABEL_FONT_SIZE = 15
 LINE_HEIGHT = 1.25

@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from board import config, daemon, digest, nudge, scene
-from board.scene import PatchError
+from board.scene import PatchError, validate
 from board.store import (
     AssetNotFound,
     Board,
@@ -375,6 +375,12 @@ def _register_routes(app: FastAPI, store: Store) -> None:
                 "updated": updated_board.updated.isoformat(timespec="seconds"),
                 "applied": applied,
                 "changes": changes,
+                "findings": [
+                    finding.to_dict()
+                    for finding in validate.patch_findings(
+                        current.elements, updated_board.elements
+                    )
+                ],
             }
         )
 
@@ -398,6 +404,17 @@ def _register_routes(app: FastAPI, store: Store) -> None:
         return digest.build_zoom(
             board, target, asset_path_of=store.asset_path, snapshots=snapshots
         )
+
+    @app.get("/api/boards/{name}/validate.md", response_class=PlainTextResponse)
+    def read_validation(name: str, scope: str = Query(default="")) -> str:
+        try:
+            board = store.read(name)
+        except (BoardNotFound, InvalidName):
+            raise _not_found(name) from None
+        try:
+            return validate.render_report(name, board.rev, board.elements, scope)
+        except validate.UnknownScope as err:
+            raise HTTPException(status_code=422, detail=str(err)) from None
 
     @app.get("/api/boards/{name}/visuals")
     def list_visuals(name: str, target: str = Query(default="")) -> dict[str, Any]:
@@ -548,7 +565,7 @@ zrb-board — an Excalidraw-backed collaborative whiteboard for a human and a co
     zrb-board -d           serve in the background, with a pid file and a log
     zrb-board stop         stop the background server
     zrb-board status       whether it is running, and whether it answers
-    zrb-board mcp          serve the seven tools over MCP on stdin/stdout
+    zrb-board mcp          serve the eight tools over MCP on stdin/stdout
     zrb-board --version    print the installed version
 """
 

@@ -9,6 +9,8 @@ from board.scene.constants import (
     DEFAULT_GAP,
     FRAME_HEADER_PAD,
     FRAME_PAD,
+    PLACEMENT_PADDING,
+    PLACEMENT_RINGS,
 )
 from board.scene.elements import bump_element
 from board.scene.errors import PatchError
@@ -163,13 +165,75 @@ class SceneEditor:
         frame_id: str | None,
         step_y: float,
     ) -> tuple[float, float]:
-        existing = self.collect_active_boxes(exclude_frames=True, frame_id=frame_id)
-        for _ in range(25):
-            candidate = (center_x, center_y, center_x + width, center_y + height)
-            if not any(bounds_overlap(candidate, box, padding=16.0) for box in existing):
-                return round(center_x, 1), round(center_y, 1)
-            center_y += step_y
-        return round(center_x, 1), round(center_y, 1)
+        """The nearest position at or after (x, y) that overlaps nothing on the board.
+
+        Every active box counts, whichever frame it is in, and so does every frame but the
+        one the element is placed in (or starts in), so a new element never lands on a
+        neighbouring frame's cards. It steps down first, then searches a growing ring of
+        positions around the start. If the board has no free spot in reach, the least
+        overlapping position is returned and a warning joins the patch summary: an
+        overlap is never silent.
+        """
+        obstacles = self.collect_active_boxes(exclude_frames=True)
+        start_point = (center_x + width / 2.0, center_y + height / 2.0)
+        for frame in self.elements:
+            if frame.get("isDeleted") or frame.get("type") != "frame":
+                continue
+            frame_box = measure_bounds(frame)
+            home = str(frame["id"]) == frame_id or (
+                frame_box[0] <= start_point[0] <= frame_box[2]
+                and frame_box[1] <= start_point[1] <= frame_box[3]
+            )
+            if not home:
+                obstacles.append(frame_box)
+
+        def crowded(x: float, y: float) -> bool:
+            candidate = (x, y, x + width, y + height)
+            return any(
+                bounds_overlap(candidate, box, padding=PLACEMENT_PADDING)
+                for box in obstacles
+            )
+
+        def overlap_area(x: float, y: float) -> float:
+            candidate = (x, y, x + width, y + height)
+            return sum(
+                max(0.0, min(candidate[2], box[2]) - max(candidate[0], box[0]))
+                * max(0.0, min(candidate[3], box[3]) - max(candidate[1], box[1]))
+                for box in obstacles
+            )
+
+        step_x = width + DEFAULT_GAP / 2.0
+        step_y = max(step_y, 1.0)
+        candidates = [(center_x, center_y + row * step_y) for row in range(25)]
+        ring_cells = [
+            (col, row)
+            for ring in range(1, PLACEMENT_RINGS + 1)
+            for col in range(-ring, ring + 1)
+            for row in range(-ring, ring + 1)
+            if max(abs(col), abs(row)) == ring
+        ]
+        # Nearest ring first; within a ring prefer right and down over left and up.
+        ring_cells.sort(
+            key=lambda cell: (
+                max(abs(cell[0]), abs(cell[1])),
+                (cell[0] < 0) + (cell[1] < 0),
+                abs(cell[0]) + abs(cell[1]),
+            )
+        )
+        candidates += [
+            (center_x + col * step_x, center_y + row * step_y) for col, row in ring_cells
+        ]
+        for x, y in candidates:
+            if not crowded(x, y):
+                return round(x, 1), round(y, 1)
+        best_x, best_y = min(candidates, key=lambda point: overlap_area(*point))
+        self.summary.append(
+            f"! warning: no free spot for a {round(width)}x{round(height)} element near "
+            f"({round(center_x)},{round(center_y)}); placed at ({round(best_x)},"
+            f"{round(best_y)}) where it overlaps existing elements — move it, then call "
+            "BoardValidate"
+        )
+        return round(best_x, 1), round(best_y, 1)
 
     def collect_active_boxes(
         self, exclude_frames: bool = True, frame_id: str | None = None

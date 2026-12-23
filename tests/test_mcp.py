@@ -1,4 +1,4 @@
-"""The same seven tools, over MCP, answered by the functions zrb already registers.
+"""The same eight tools, over MCP, answered by the functions zrb already registers.
 
 The failure this guards against is a second hand-written copy of the tools drifting from
 `board.tools`; nothing at import time would notice. So a tool call goes through a real MCP
@@ -22,6 +22,7 @@ TOOL_NAMES = [
     "BoardZoom",
     "BoardCreate",
     "BoardPatch",
+    "BoardValidate",
     "BoardSnapshot",
     "BoardRetireMarks",
 ]
@@ -54,7 +55,7 @@ def _drive(monkeypatch, reply, call_name=None, arguments=None):
     return listed, result, calls
 
 
-def test_should_offer_the_seven_tools_and_nothing_else(monkeypatch):
+def test_should_offer_the_eight_tools_and_nothing_else(monkeypatch):
     listed, _, _ = _drive(monkeypatch, {})
     assert [tool.name for tool in listed.tools] == TOOL_NAMES
 
