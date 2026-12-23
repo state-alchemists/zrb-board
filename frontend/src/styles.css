@@ -927,8 +927,8 @@ body,
 .md-reader {
   display: flex;
   flex-direction: column;
-  width: min(980px, 100%);
-  max-height: 100%;
+  width: min(1120px, 92vw);
+  max-height: 88vh;
   border: 1px solid #d7dbe0;
   border-radius: 12px;
   background: #ffffff;
@@ -970,27 +970,40 @@ body,
   min-height: 0;
   overflow: auto;
   padding: 20px 28px 28px;
-  font-size: 15px;
+  font-size: 16px;
   line-height: 1.6;
 }
 
 .md-reader-body .md-card-prose {
-  font-size: 15px;
+  font-size: 16px;
 }
 
 .md-reader-body .md-card-prose table {
   width: 100%;
 }
 
+/* Reading measure: comfortable prose is ~60-80 characters a line, but the
+   dialog is ~1,064px wide (60ch is ~85 characters of ordinary prose, since
+   an average letter is narrower than the "0" that ch measures). Cap the text blocks only. The prose container
+   itself stays full width so tables, code blocks and Mermaid diagrams (which
+   boards use for wide comparison matrices) keep the whole dialog and scroll
+   inside the body when they overflow. */
+.md-reader-body .md-card-prose > p,
+.md-reader-body .md-card-prose > ul,
+.md-reader-body .md-card-prose > ol,
+.md-reader-body .md-card-prose > blockquote,
+.md-reader-body .md-card-prose > h1,
+.md-reader-body .md-card-prose > h2,
+.md-reader-body .md-card-prose > h3,
+.md-reader-body .md-card-prose > h4,
+.md-reader-body .md-card-prose > h5,
+.md-reader-body .md-card-prose > h6,
+.md-reader-body .md-card-prose > hr {
+  max-width: 60ch;
+}
+
 /* ---- Card dialog: Read and Edit are one room, so the editor gets the width
    the reader has. The card stays a tile; the dialog is where text is worked on. */
-
-.md-reader {
-  width: min(1120px, 92vw);
-  max-height: 88vh;
-  display: flex;
-  flex-direction: column;
-}
 
 .md-reader-header {
   display: flex;
