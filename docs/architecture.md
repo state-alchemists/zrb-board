@@ -85,14 +85,14 @@ seed values, stroke point arrays). `zrb-board` never feeds raw JSON to the model
 Instead of asking an LLM to emit 40-field Excalidraw JSON or compute pixel coordinates:
 
 - `BoardPatch` accepts concise operations: `rename`, `add_frame`, `add_node`, `add_note`,
-  `add_markdown`, `connect`, `update`, `delete`, and `layout`. `rename` sets the board's
+  `add_markdown`, `add_diagram`, `connect`, `update`, `delete`, and `layout`. `rename` sets the board's
   own title, the one thing a patch changes that is not an element.
 - Nodes and Markdown cards auto-size to fit their content, and shapes create proper
   Excalidraw bound text (`containerId` + `boundElements`) so text moves when dragged.
 - Arrows bind cleanly edge-to-edge (`startBinding` / `endBinding`) and recalculate when
   connected nodes move or lay out.
 - Relative placement (`right_of:<id>`, `below:<id>`, `inside:<frame_id>`, `auto`) and a
-  layered topological auto-layout (`layout`) prevent overlapping piles of boxes. When no
+  layered auto-layout (`layout`, `add_diagram`) prevent overlapping piles of boxes. When no
   free spot is within reach, the element is placed where it overlaps least and the patch
   result says so.
 - `BoardValidate` (`GET /api/boards/{name}/validate.md`) checks the geometry the agent
@@ -100,6 +100,15 @@ Instead of asking an LLM to emit 40-field Excalidraw JSON or compute pixel coord
   (FAIL); arrow labels on cards, arrows through unrelated cards, crossings, card text
   overflow, and text unreadably small at fit-to-screen (WARN). Every patch reply carries
   the findings that involve the elements it created or changed.
+- `add_diagram` takes a graph (nodes, labelled edges, optional groups) and never coordinates.
+  `scene/graph_layout.py` is a deterministic pure-Python layered engine: DFS cycle breaking
+  (back edges are reversed for layering but drawn in their real direction), longest-path
+  layering, dummy slots for long edges, barycenter crossing reduction that keeps groups
+  contiguous, isotonic-regression coordinate assignment, layer gaps that grow with the widest
+  edge label, and orthogonal multi-point arrow routes that send loops round the side. The
+  save-time re-anchor pass keeps those elbows because their ends sit on the shapes' edges.
+  `scene/arrange.py` applies the result, sizes the frame, and pushes overlapping sibling
+  frames and loose elements right or down.
 
 ## 5. Per-element reconciliation + live sync
 
@@ -136,8 +145,10 @@ The server is one package, split by responsibility:
   - `editor.py` — the mutable scene copy, placement, and dependent-element updates.
   - `elements.py`, `geometry.py`, `text.py` — element factories and shared measurements.
   - `validate.py` — the geometry checks behind `BoardValidate` and the patch summary.
+  - `graph_layout.py` — the pure layered graph layout engine; `arrange.py` — applying a
+    layout to elements, fitting frames, and pushing neighbours aside.
   - `operations/` — one focused module per element operation (`add_frame`, `add_node`,
-    `add_note`, `add_markdown`, `connect`, `update`, `delete`, and `layout`).
+    `add_note`, `add_markdown`, `add_diagram`, `connect`, `update`, `delete`, and `layout`).
 - `digest.py` — token-efficient `BoardMap` / `BoardZoom` text.
 - `nudge.py` — the inbox-to-agent trigger.
 - `daemon.py` — background start, stop, and health-check primitives.

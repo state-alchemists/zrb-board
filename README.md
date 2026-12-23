@@ -148,10 +148,28 @@ Eight auto-approved tools in `src/board/tools.py`:
 | `BoardMap` | token-efficient macro map (frames, BlurryShapes, edges, clustered sketches, recent change deltas) |
 | `BoardZoom` | focused view of a frame, element id(s) + neighbors, or `x,y,w,h` region — full text, bounds, and local image/snapshot paths |
 | `BoardCreate` | create a new empty canvas board (409 if name exists) |
-| `BoardPatch` | incremental semantic edits (`rename`, `add_frame`, `add_node`, `add_note`, `add_markdown`, `connect`, `update`, `delete`, `layout`) with relative placement (`right_of:`, `below:`, `inside:`) and auto-sizing |
+| `BoardPatch` | incremental semantic edits (`rename`, `add_frame`, `add_node`, `add_note`, `add_markdown`, `add_diagram`, `connect`, `update`, `delete`, `layout`) with relative placement (`right_of:`, `below:`, `inside:`) and auto-sizing |
 | `BoardValidate` | check the geometry the agent cannot see: overlapping elements, children outside their frame, dangling arrow bindings, arrow labels on cards, arrows through unrelated cards, crossing arrows, cards whose text overflows, text too small to read at fit-to-screen — FAIL / WARN lines with element ids, optionally scoped to a frame or ids. `BoardPatch` also ends each reply with the findings about what it just touched (`validate: clean` when there are none) |
 | `BoardSnapshot` | list exact local PNG paths for composited snapshots and pasted images |
 | `BoardRetireMarks` | retire handled nudge marks by `id` or timestamp watermark |
+
+To draw a graph, describe it and let the server lay it out — `add_diagram` layers the nodes,
+reduces crossings, keeps edge labels clear of cards, routes loops round the side, sizes the
+frame, and pushes neighbouring frames aside:
+
+```json
+{"op": "add_diagram", "title": "Checkout", "direction": "LR",
+ "groups": [{"id": "store", "title": "Storage"}],
+ "nodes": [{"id": "api", "text": "API Gateway"},
+           {"id": "pay", "text": "Payments", "color": "green"},
+           {"id": "db", "text": "Postgres", "group": "store"}],
+ "edges": [{"from": "api", "to": "pay", "label": "charge"},
+           {"from": "pay", "to": "db", "label": "SQL"},
+           {"from": "pay", "to": "api", "label": "retry", "style": "dashed"}]}
+```
+
+Node ids stay usable as aliases in later ops; `layout` re-runs the same engine on a frame.
+Keep node text short (the patch summary warns past ~12 words) and put detail in a card.
 
 The same module registers the **board-authoring skill**
 (`src/board/skills/board-authoring/SKILL.md`). It teaches an agent how to read and lay out a

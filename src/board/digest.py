@@ -148,6 +148,8 @@ def _label_of(el: dict[str, Any], by_id: dict[str, dict[str, Any]]) -> str:
         custom = el.get("customData") or {}
         return str(custom.get("title") or _board_target(el)).strip()
     etype = el.get("type")
+    if (el.get("customData") or {}).get("role") == "group":
+        return str((el.get("customData") or {}).get("title") or "").strip()
     if etype == "frame":
         return str(el.get("name") or "").strip()
     if etype == "text":
@@ -176,6 +178,8 @@ def _shape_kind(el: dict[str, Any]) -> str:
     custom = el.get("customData") or {}
     if custom.get("role") == "sticky":
         return "sticky"
+    if custom.get("role") == "group":
+        return "group"
     if etype == "rectangle" and str(el.get("backgroundColor", "")).lower() in ("#fff3bf", "#ffec99", "#ffe066"):
         return "sticky"
     if etype == "rectangle":

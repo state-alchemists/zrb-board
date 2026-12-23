@@ -1,35 +1,61 @@
-"""`layout`: layered topological auto-layout for a frame or selected nodes."""
+"""`layout`: re-run the graph layout engine over a frame or a set of elements."""
 
 from __future__ import annotations
 
-from collections import defaultdict
 from typing import Any
 
+from board.scene.arrange import (
+    apply_plan,
+    fit_frame,
+    is_group_region,
+    is_group_title,
+    plan_graph,
+    push_overlapping,
+)
 from board.scene.constants import DEFAULT_GAP, FRAME_HEADER_PAD, FRAME_PAD
 from board.scene.editor import SceneEditor
-from board.scene.elements import bump_element
 from board.scene.errors import PatchError
 
 
 def layout_elements(editor: SceneEditor, operation: dict[str, Any]) -> None:
     frame_id = _resolve_layout_frame(editor, operation)
-    direction = str(operation.get("direction") or "LR").strip().upper()
+    direction = "TB" if str(operation.get("direction") or "LR").strip().upper() == "TB" else "LR"
     gap = float(operation.get("gap") or DEFAULT_GAP)
     nodes = _collect_layout_nodes(editor, operation, frame_id)
     if not nodes:
         return
 
-    node_ids = {str(node["id"]) for node in nodes}
-    layers = _build_layers(editor, node_ids)
-    origin_x, origin_y = _layout_origin(editor, frame_id, nodes)
-    _place_layers(editor, layers, origin_x, origin_y, direction, gap)
-    for node_id in node_ids:
-        editor.recalc_arrows_touching(node_id)
+    node_ids = [str(node["id"]) for node in nodes]
+    members = set(node_ids)
+    arrow_ids = [
+        str(arrow["id"])
+        for arrow in editor.elements
+        if not arrow.get("isDeleted")
+        and arrow.get("type") == "arrow"
+        and str((arrow.get("startBinding") or {}).get("elementId", "")) in members
+        and str((arrow.get("endBinding") or {}).get("elementId", "")) in members
+    ]
+    group_ids = _groups_of(editor, nodes)
+    plan = plan_graph(editor, node_ids, arrow_ids, group_ids, direction=direction, gap=gap)
+
     if frame_id:
-        _fit_frame_to_nodes(editor, frame_id, node_ids)
+        frame = editor.by_id[frame_id]
+        origin = (float(frame["x"]) + FRAME_PAD, float(frame["y"]) + FRAME_HEADER_PAD)
+    else:
+        origin = (min(float(n["x"]) for n in nodes), min(float(n["y"]) for n in nodes))
+    content = apply_plan(editor, plan, origin)
+
+    moved: list[str] = []
+    if frame_id:
+        box = fit_frame(editor, editor.by_id[frame_id], content, shrink=True)
+        moved = push_overlapping(editor, frame_id, box)
 
     scope = f"frame [{frame_id}]" if frame_id else f"{len(nodes)} nodes"
     editor.summary.append(f"~ laid out {scope} ({direction})")
+    if moved:
+        editor.summary.append("~ pushed aside to make room: " + ", ".join(moved))
+    for warning in plan.layout.warnings:
+        editor.summary.append(f"! {warning}")
 
 
 def _resolve_layout_frame(
@@ -70,111 +96,24 @@ def _collect_layout_nodes(
 def _is_layout_node(element: dict[str, Any]) -> bool:
     if element.get("type") in ("arrow", "line", "frame"):
         return False
+    if is_group_region(element) or is_group_title(element):
+        return False
     return not (
         element.get("type") == "text" and element.get("containerId")
     )
 
 
-def _build_layers(editor: SceneEditor, node_ids: set[str]) -> list[list[str]]:
-    adjacency: dict[str, list[str]] = defaultdict(list)
-    indegree = {node_id: 0 for node_id in node_ids}
-    for element in editor.elements:
-        if element.get("isDeleted") or element.get("type") != "arrow":
-            continue
-        source_id = (element.get("startBinding") or {}).get("elementId")
-        target_id = (element.get("endBinding") or {}).get("elementId")
-        if (
-            source_id in node_ids
-            and target_id in node_ids
-            and source_id != target_id
-        ):
-            adjacency[source_id].append(target_id)
-            indegree[target_id] += 1
-
-    layers: list[list[str]] = []
-    remaining = set(node_ids)
-    while remaining:
-        ready = sorted(
-            node_id for node_id in remaining if indegree[node_id] <= 0
-        )
-        if not ready:
-            ready = [min(remaining)]
-        layers.append(ready)
-        for node_id in ready:
-            remaining.remove(node_id)
-            for next_id in adjacency.get(node_id, []):
-                if next_id in remaining:
-                    indegree[next_id] -= 1
-    return layers
-
-
-def _layout_origin(
-    editor: SceneEditor,
-    frame_id: str | None,
-    nodes: list[dict[str, Any]],
-) -> tuple[float, float]:
-    if frame_id:
-        frame = editor.by_id[frame_id]
-        return (
-            float(frame["x"]) + FRAME_PAD,
-            float(frame["y"]) + FRAME_HEADER_PAD,
-        )
-    return (
-        min(float(node["x"]) for node in nodes),
-        min(float(node["y"]) for node in nodes),
-    )
-
-
-def _place_layers(
-    editor: SceneEditor,
-    layers: list[list[str]],
-    origin_x: float,
-    origin_y: float,
-    direction: str,
-    gap: float,
-) -> None:
-    cursor_major = origin_x if direction == "LR" else origin_y
-    for layer in layers:
-        layer_elements = [editor.by_id[node_id] for node_id in layer]
-        cursor_minor = origin_y if direction == "LR" else origin_x
-        max_span = 0.0
-        for element in layer_elements:
-            width, height = float(element["width"]), float(element["height"])
-            if direction == "LR":
-                element["x"], element["y"] = round(cursor_major, 1), round(
-                    cursor_minor, 1
-                )
-                cursor_minor += height + gap * 0.75
-                max_span = max(max_span, width)
-            else:
-                element["x"], element["y"] = round(cursor_minor, 1), round(
-                    cursor_major, 1
-                )
-                cursor_minor += width + gap * 0.75
-                max_span = max(max_span, height)
-            bump_element(element)
-            child = editor.find_bound_text(element)
-            if child:
-                editor.center_text_in(element, child)
-        cursor_major += max_span + gap
-
-
-def _fit_frame_to_nodes(
-    editor: SceneEditor, frame_id: str, node_ids: set[str]
-) -> None:
-    frame = editor.by_id[frame_id]
-    x1_values = [float(editor.by_id[node_id]["x"]) for node_id in node_ids]
-    y1_values = [float(editor.by_id[node_id]["y"]) for node_id in node_ids]
-    x2_values = [
-        float(editor.by_id[node_id]["x"]) + float(editor.by_id[node_id]["width"])
-        for node_id in node_ids
+def _groups_of(editor: SceneEditor, nodes: list[dict[str, Any]]) -> list[str]:
+    """The group regions the nodes belong to, in the order the board drew them."""
+    wanted = {
+        str((node.get("customData") or {}).get("group"))
+        for node in nodes
+        if (node.get("customData") or {}).get("group")
+    }
+    return [
+        str(element["id"])
+        for element in editor.elements
+        if not element.get("isDeleted")
+        and is_group_region(element)
+        and str(element["id"]) in wanted
     ]
-    y2_values = [
-        float(editor.by_id[node_id]["y"]) + float(editor.by_id[node_id]["height"])
-        for node_id in node_ids
-    ]
-    frame["x"] = round(min(x1_values) - FRAME_PAD, 1)
-    frame["y"] = round(min(y1_values) - FRAME_HEADER_PAD, 1)
-    frame["width"] = round(max(x2_values) - frame["x"] + FRAME_PAD, 1)
-    frame["height"] = round(max(y2_values) - frame["y"] + FRAME_PAD, 1)
-    bump_element(frame)
