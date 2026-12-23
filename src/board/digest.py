@@ -76,6 +76,32 @@ def _markdown_summary(md: str) -> str:
     return ", ".join(tags)
 
 
+# Same tolerance the browser uses before it re-records a measurement
+# (frontend/src/helpers.js CONTENT_HEIGHT_TOLERANCE): below it, sub-pixel
+# rounding is not overflow.
+_OVERFLOW_TOLERANCE = 2.0
+
+
+def _content_height(el: dict[str, Any]) -> float | None:
+    """The browser-measured content height of a markdown card, if recorded."""
+    value = (el.get("customData") or {}).get("contentHeight")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if value > 0 else None
+
+
+def _fit_note(el: dict[str, Any], *, full: bool) -> str:
+    """` [fits]` / ` [overflows: content 940 > card 560]` from the browser's real
+    rendered height. Nothing when unmeasured, except ` [unmeasured]` in a zoom."""
+    content = _content_height(el)
+    if content is None:
+        return " [unmeasured]" if full else ""
+    card = float(el.get("height", 0))
+    if content - card > _OVERFLOW_TOLERANCE:
+        return f" [overflows: content {round(content)} > card {round(card)}]"
+    return " [fits]"
+
+
 def _markdown_fence(md: str) -> str:
     fence = "~~~~"
     while fence in md:
@@ -287,12 +313,18 @@ def _format_node_line(
         md = str(custom.get("markdown") or "")
         quoted = f' "{title}"' if title else ""
         if not full:
-            return f"- [{eid}] markdown{quoted} {_fmt_box(box)} [{_markdown_summary(md)}]"
+            return (
+                f"- [{eid}] markdown{quoted} {_fmt_box(box)} "
+                f"[{_markdown_summary(md)}]{_fit_note(el, full=False)}"
+            )
         if not md.strip():
             return f"- [{eid}] markdown{quoted} {_fmt_box(box)} (empty)"
         fence = _markdown_fence(md)
         body = "\n    ".join(md.splitlines())
-        return f"- [{eid}] markdown{quoted} {_fmt_box(box)}:\n    {fence}markdown\n    {body}\n    {fence}"
+        return (
+            f"- [{eid}] markdown{quoted} {_fmt_box(box)}{_fit_note(el, full=True)}:"
+            f"\n    {fence}markdown\n    {body}\n    {fence}"
+        )
 
     if kind == "board":
         custom = el.get("customData") or {}

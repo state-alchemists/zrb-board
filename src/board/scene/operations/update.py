@@ -6,6 +6,7 @@ from typing import Any
 
 from board.scene.constants import (
     BOARD_EMBED_LINK,
+    CONTENT_HEIGHT_KEY,
     DEFAULT_FONT_SIZE,
     MARKDOWN_EMBED_LINK,
 )
@@ -54,6 +55,7 @@ def _update_content(
     if is_markdown:
         custom_data = dict(element.get("customData") or {})
         custom_data["kind"] = "markdown"
+        before = custom_data.get("markdown")
         if "title" in operation and operation["title"] is not None:
             custom_data["title"] = str(operation["title"]).strip()
         if "markdown" in operation and operation["markdown"] is not None:
@@ -62,6 +64,9 @@ def _update_content(
             custom_data["markdown"] = str(operation["content"])
         elif "text" in operation and operation["text"] is not None:
             custom_data["markdown"] = str(operation["text"])
+        if custom_data.get("markdown") != before:
+            # The browser measured the old text; it re-measures the new one.
+            custom_data.pop(CONTENT_HEIGHT_KEY, None)
         element["customData"] = custom_data
         if not element.get("link"):
             element["link"] = MARKDOWN_EMBED_LINK
@@ -219,7 +224,13 @@ def _create_bound_text(
 
 def _update_size(element: dict[str, Any], operation: dict[str, Any]) -> None:
     if "width" in operation and operation["width"] is not None:
-        element["width"] = round(float(operation["width"]), 1)
+        new_width = round(float(operation["width"]), 1)
+        if new_width != element.get("width") and isinstance(
+            element.get("customData"), dict
+        ):
+            # Text reflows at a new width, so the measured height is stale.
+            element["customData"].pop(CONTENT_HEIGHT_KEY, None)
+        element["width"] = new_width
     if "height" in operation and operation["height"] is not None:
         element["height"] = round(float(operation["height"]), 1)
 
