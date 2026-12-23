@@ -1,7 +1,7 @@
 """Apply concise semantic operations to an Excalidraw scene, atomically.
 
 Supported operations are `rename`, `add_frame`, `add_node`, `add_note`, `add_markdown`,
-`connect`, `update`, `delete`, and `layout`. A failed operation raises `PatchError`
+`add_diagram`, `connect`, `update`, `delete`, and `layout`. A failed operation raises `PatchError`
 before any modified scene is returned, so callers can keep the original scene.
 """
 

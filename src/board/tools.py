@@ -218,11 +218,20 @@ def BoardPatch(
          "color": "...", "place": "...", "frame": "..."}
       - {"op": "delete", "ids": ["n1", "e1"]}
       - {"op": "layout", "frame": "f1", "direction": "LR|TB"}
+      - {"op": "add_diagram", "title": "Auth flow", "direction": "LR|TB", "place": "auto|right_of:f1|below:f1",
+         "groups": [{"id": "g1", "title": "Storage"}],
+         "nodes": [{"id": "api", "text": "API Gateway", "shape": "rectangle|ellipse|diamond|sticky|markdown",
+                    "color": "blue", "group": "g1"}],
+         "edges": [{"from": "api", "to": "db", "label": "SQL", "style": "solid|dashed|dotted"}]}
+         (Describe the graph, never the coordinates: the server layers it, spaces labels clear of
+         nodes, routes loops round the side, sizes the frame and pushes neighbours aside. Give
+         "frame": "f1" instead of "title" to draw into an existing frame. Keep node text short;
+         put detail in a separate card.)
 
     You can assign readable short `id`s inside `add_node` / `add_frame` / `add_markdown` and
     immediately reference them in `connect` or `place` within the same `ops` list. Use
     `add_markdown` for tables, specs, checklists, code snippets, or Mermaid diagrams, and
-    `add_node` + `connect` for interactive box-and-arrow diagrams. Use `add_board` when a
+    `add_diagram` for box-and-arrow diagrams of three or more nodes (`add_node` + `connect` for one-offs). Use `add_board` when a
     board is a level of another board: the tile shows the target's title and size, and
     clicking it opens that board. `update` retargets one with `"board": "<name>"`.
 
