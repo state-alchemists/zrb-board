@@ -17,7 +17,7 @@ Zoomed out, a board shows the shape of the answer. Zoomed in, it shows the evide
    - A small flow, sequence or state machine (under about 10 nodes): Mermaid inside a card.
    - A box-and-arrow graph: `add_diagram`.
    - Several levels of detail: separate boards, linked by board cards.
-3. **Decide the groups and the reading order.** One frame per group. Order runs left to right, then top to bottom.
+3. **Decide the groups and the reading order.** One frame per question. Inside a diagram, a cluster is a `groups` entry, not another frame. Order runs left to right, then top to bottom.
 4. **Draw with `add_diagram` or patches.** Never compute coordinates by hand for a diagram. The engine places and routes it.
 5. **Check the result.** Read the validation summary in the `BoardPatch` result. Then run `BoardValidate(name, scope)`. Fix every FAIL. Judge every WARN and keep it only with a reason.
 6. **Report what you checked and what you could not.** You cannot see the page. Say so, and name what stayed unchecked.
@@ -42,10 +42,16 @@ To move content between boards, use `BoardTransfer(source, target, ids, mode, pl
 - Do not build a diagram from markdown cards joined by arrows. It turns a flow into a wall of text.
 
 ```
-{"op": "add_diagram", "frame": "f1", "direction": "LR",
- "nodes": [{"id": "api", "text": "API gateway"}, {"id": "db", "text": "Orders DB"}],
- "edges": [{"from": "api", "to": "db", "label": "writes"}]}
+{"op": "add_diagram", "title": "How an order is stored", "direction": "LR",
+ "groups": [{"id": "core", "title": "Order service"}],
+ "nodes": [{"id": "api", "text": "API gateway"},
+           {"id": "svc", "text": "Order service", "group": "core"},
+           {"id": "db", "text": "Orders DB", "group": "core"}],
+ "edges": [{"from": "api", "to": "svc", "label": "POST /orders"},
+           {"from": "svc", "to": "db", "label": "writes"}]}
 ```
+
+Without `frame`, the op makes a frame named by `title` in a free spot. With `"frame": "<id>"`, it draws into that frame. To grow a diagram later, add nodes with `add_node` and `connect`, then send `{"op": "layout", "frame": "<id>"}`. Do not place the new nodes by hand.
 
 ## A card is a scroll window
 
@@ -57,7 +63,7 @@ A markdown card shows its first screen and scrolls the rest.
 - End the first screen on a full sentence. Scrollbars can hide, so cut text looks complete.
 - Keep a sentence under 25 words.
 - Use a table only for things compared, a list for parallel items, and prose for a chain of reasoning.
-- The digest marks each card `[fits]` or `[overflows: content X > card Y]`. On an overflow, shorten the card or split it.
+- The digest marks each card `[fits]` or `[overflows: content X > card Y]`. On an overflow, shorten the card or split it. A card no browser has rendered yet has no measure; the validator then gives an estimate and says so.
 
 ## What belongs on a board
 
