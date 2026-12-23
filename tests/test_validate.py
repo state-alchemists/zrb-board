@@ -139,10 +139,11 @@ def test_arrows_meeting_at_a_shared_end_do_not_cross():
     assert "arrow_crossings" not in codes(elements)
 
 
-def test_measured_card_content_taller_than_card_fails():
+def test_markdown_card_taller_than_its_box_is_not_a_finding():
+    # A card is a scroll window with a Read dialog, so its content may run past
+    # the box: the browser still measures it for the digest labels, nothing fails.
     found = validate_scene([card("c", 0, 0, h=200, contentHeight=340)])
-    assert [(f.severity, f.code) for f in found] == [(FAIL, "card_overflow")]
-    assert "content 340 taller than card 200" in found[0].message
+    assert found == []
 
 
 def test_measured_card_content_that_fits_passes_even_when_text_is_long():
@@ -151,11 +152,9 @@ def test_measured_card_content_that_fits_passes_even_when_text_is_long():
     assert validate_scene(elements) == []
 
 
-def test_unmeasured_card_overflow_is_an_estimate_warning():
+def test_unmeasured_card_that_looks_long_is_not_a_finding():
     long = "\n".join(f"line {i}" for i in range(40))
-    found = validate_scene([card("c", 0, 0, h=200, markdown=long)])
-    assert [(f.severity, f.code) for f in found] == [(WARN, "card_overflow_estimated")]
-    assert "estimated" in found[0].message
+    assert validate_scene([card("c", 0, 0, h=200, markdown=long)]) == []
 
 
 def test_card_sized_by_the_patch_engine_is_not_flagged():

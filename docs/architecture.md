@@ -100,9 +100,10 @@ Instead of asking an LLM to emit 40-field Excalidraw JSON or compute pixel coord
   result says so.
 - `BoardValidate` (`GET /api/boards/{name}/validate.md`) checks the geometry the agent
   cannot see (`scene/validate.py`): overlaps, children outside frames, dangling bindings
-  (FAIL); arrow labels on cards, arrows through unrelated cards, crossings, card text
-  overflow, and text unreadably small at fit-to-screen (WARN). Every patch reply carries
-  the findings that involve the elements it created or changed.
+  (FAIL); arrow labels on cards, arrows through unrelated cards, crossings, bound text that
+  spills out of its shape, and text unreadably small at fit-to-screen (WARN). Every patch
+  reply carries the findings that involve the elements it created or changed. A Markdown
+  card's content is never checked for fit: the card scrolls and Read opens it whole.
 - `add_diagram` takes a graph (nodes, labelled edges, optional groups) and never coordinates.
   `scene/graph_layout.py` is a deterministic pure-Python layered engine: DFS cycle breaking
   (back edges are reversed for layering but drawn in their real direction), longest-path

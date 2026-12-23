@@ -15,7 +15,6 @@ from typing import Any
 
 from board.scene.elements import is_markdown_card
 from board.scene.geometry import Bounds, measure_bounds
-from board.scene.text import estimate_markdown_height
 
 FAIL = "FAIL"
 WARN = "WARN"
@@ -30,10 +29,6 @@ ARROW_THROUGH_MIN_LENGTH = 6.0
 CROSSING_END_MARGIN = 0.02
 # How many crossing pairs one finding names.
 CROSSING_LISTED = 3
-# A measured card body may exceed the card by this much (scene units) before it overflows.
-CONTENT_HEIGHT_TOLERANCE = 1.0
-# An estimate is a guess, so it has to exceed the card by this factor before it warns.
-CONTENT_ESTIMATE_SLACK = 1.1
 # Readability: the window a board is read in, the text size worth reading at, and the
 # smallest on-screen size of that text before it warns.
 READ_WINDOW_WIDTH = 1440.0
@@ -83,7 +78,6 @@ def validate_scene(
     findings += _check_arrows_through_nodes(active, by_id)
     findings += _check_crossings(active)
     findings += _check_text_overflow(active, by_id)
-    findings += _check_card_overflow(active, by_id)
     findings += _check_readability(active, by_id)
     findings.sort(key=lambda f: 0 if f.severity == FAIL else 1)
     wanted = _scope_ids(active, by_id, scope)
@@ -326,46 +320,6 @@ def _check_bindings(
                         "or deleted",
                     )
                 )
-    return findings
-
-
-def _check_card_overflow(
-    active: list[dict[str, Any]], by_id: dict[str, dict[str, Any]]
-) -> list[Finding]:
-    findings: list[Finding] = []
-    for el in active:
-        if not is_markdown_card(el):
-            continue
-        height = float(el.get("height") or 0)
-        custom = el.get("customData") or {}
-        measured = custom.get("contentHeight")
-        if isinstance(measured, (int, float)) and not isinstance(measured, bool):
-            if measured > height + CONTENT_HEIGHT_TOLERANCE:
-                findings.append(
-                    Finding(
-                        FAIL,
-                        "card_overflow",
-                        (str(el["id"]),),
-                        f"card {_label(el, by_id)}: content {round(measured)} taller "
-                        f"than card {round(height)}",
-                    )
-                )
-            continue
-        estimate = estimate_markdown_height(
-            str(custom.get("title") or ""),
-            str(custom.get("markdown") or ""),
-            float(el.get("width") or 0),
-        )
-        if estimate > height * CONTENT_ESTIMATE_SLACK:
-            findings.append(
-                Finding(
-                    WARN,
-                    "card_overflow_estimated",
-                    (str(el["id"]),),
-                    f"card {_label(el, by_id)}: content looks taller than the card "
-                    f"(estimated {round(estimate)} vs {round(height)})",
-                )
-            )
     return findings
 
 
