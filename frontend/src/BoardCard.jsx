@@ -72,7 +72,14 @@ export default function BoardCard({ element, boards, onOpen, theme, currentName 
           }
         }}
       >
-        <div className="board-card-collapsed-title">{title}</div>
+        {cardZoom.titleFontSize > 0 && (
+          <div
+            className="board-card-collapsed-title"
+            style={{ WebkitLineClamp: cardZoom.titleLines }}
+          >
+            {title}
+          </div>
+        )}
       </div>
     );
   }

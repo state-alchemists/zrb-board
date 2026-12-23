@@ -437,7 +437,14 @@ export default function MarkdownCard({
           openDialog(DIALOG_READ);
         }}
       >
-        <div className="md-card-collapsed-title">{title || "Markdown"}</div>
+        {cardZoom.titleFontSize > 0 && (
+          <div
+            className="md-card-collapsed-title"
+            style={{ WebkitLineClamp: cardZoom.titleLines }}
+          >
+            {title || "Markdown"}
+          </div>
+        )}
       </div>
     );
   }

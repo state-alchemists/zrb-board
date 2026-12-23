@@ -518,21 +518,42 @@ export function collapseBucket(zoom, below = COLLAPSE_BELOW) {
   return Math.max(0.02, Math.round(value * 50) / 50);
 }
 
+// Collapsed-title metrics: line height and card padding mirror
+// `.md-card--collapsed` / `.board-card--collapsed` in styles.css, where the
+// padding is in em so it follows the title's own size rather than the card's width.
+const TITLE_LINE_HEIGHT = 1.16;
+const TITLE_PAD_EM = 0.35;
+const TITLE_MIN_READABLE_PX = 5;
+const TITLE_MAX_LINES = 6;
+
 /**
- * How tall a collapsed title should look, in screen pixels.
+ * How a collapsed title should be drawn: `{ px, lines }`, the font size in
+ * screen pixels and how many lines of it the card has room for.
  *
  * A card 640 units wide at 18% zoom is 115 pixels wide: a title set at 18 pixels
  * would hold four letters. So the size follows the card's width on screen, and
- * its height, so a short card never clips its last line. Between 9 and 18 pixels.
+ * its height, so a short card never clips its last line. Between 9 and 18 pixels
+ * — unless the card is too short even for one line of 9 plus its padding, in
+ * which case the font shrinks to fit that line, and below 5 pixels (unreadable)
+ * `px` is 0: draw no title, only the card's colour. `lines` is what the line
+ * clamp should be, so a title that does not fit ends in an ellipsis instead of
+ * being cut mid-line.
  */
-export function collapsedTitlePx(cardWidth, bucket, cardHeight) {
+export function collapsedTitleFit(cardWidth, bucket, cardHeight) {
   const width = Number(cardWidth) > 0 ? Number(cardWidth) : 640;
   const zoom = Number(bucket) > 0 ? Number(bucket) : COLLAPSE_BELOW;
   const height = Number(cardHeight);
+  const hasHeight = Number.isFinite(height) && height > 0;
   const byWidth = (width * zoom) / 9;
   // Five lines of title share the card's height, padding included.
-  const byHeight = Number.isFinite(height) && height > 0 ? (height * zoom) / 5 : Infinity;
-  return Math.min(18, Math.max(9, Math.min(byWidth, byHeight)));
+  const byHeight = hasHeight ? (height * zoom) / 5 : Infinity;
+  const wanted = Math.min(18, Math.max(9, Math.min(byWidth, byHeight)));
+  // One line and its padding (above and below, in em) must fit the card.
+  const room = hasHeight ? height * zoom : Infinity;
+  const px = Math.min(wanted, room / (TITLE_LINE_HEIGHT + 2 * TITLE_PAD_EM));
+  if (px < TITLE_MIN_READABLE_PX) return { px: 0, lines: 0 };
+  const fitting = Math.floor((room - 2 * TITLE_PAD_EM * px) / (px * TITLE_LINE_HEIGHT) + 1e-9);
+  return { px, lines: Math.max(1, Math.min(TITLE_MAX_LINES, fitting)) };
 }
 
 /**
