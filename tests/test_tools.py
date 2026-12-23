@@ -35,13 +35,14 @@ def wired_tools(client, monkeypatch):
     return tools
 
 
-def test_all_seven_tools_validate_with_pydantic_ai_including_purpose():
+def test_all_eight_tools_validate_with_pydantic_ai_including_purpose():
     all_tools = (
         tools.BoardState,
         tools.BoardMap,
         tools.BoardZoom,
         tools.BoardCreate,
         tools.BoardPatch,
+        tools.BoardValidate,
         tools.BoardSnapshot,
         tools.BoardRetireMarks,
     )

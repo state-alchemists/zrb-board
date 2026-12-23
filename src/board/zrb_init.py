@@ -1,4 +1,4 @@
-"""The board's zrb side: registers seven spatial whiteboard tools, the nudge trigger, and the
+"""The board's zrb side: registers eight spatial whiteboard tools, the nudge trigger, and the
 board-authoring skill.
 
     export ZRB_INIT_MODULES="${ZRB_INIT_MODULES:+$ZRB_INIT_MODULES,}board.zrb_init"
@@ -23,6 +23,7 @@ from board.tools import (
     BoardRetireMarks,
     BoardSnapshot,
     BoardState,
+    BoardValidate,
     BoardZoom,
 )
 
@@ -44,6 +45,7 @@ for tool in (
     BoardZoom,
     BoardCreate,
     BoardPatch,
+    BoardValidate,
     BoardSnapshot,
     BoardRetireMarks,
 ):

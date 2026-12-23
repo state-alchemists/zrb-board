@@ -134,13 +134,13 @@ white-labeled zrb reads `<its prefix>_INIT_MODULES` (`_ZRB_ENV_PREFIX` names it)
 `ZRB` above when it is set. A `pipx install zrb-board` on its own is not enough for the zrb
 side either: zrb imports `board.zrb_init`, and its environment cannot see a package installed
 into another. If a profile line still exports `ZRB_INIT_SCRIPTS=...board/zrb_init.py`, remove
-it first: with both, the module loads twice and the seven tools register twice.
+it first: with both, the module loads twice and the eight tools register twice.
 
 `zrb-board init-path` is gone: the profile names the module, and nothing loads the file by
 path any more. A profile still carrying `$(zrb-board init-path)` captures an empty string and
 prints the warning in your terminal.
 
-Seven auto-approved tools in `src/board/tools.py`:
+Eight auto-approved tools in `src/board/tools.py`:
 
 | Tool | What it does |
 |---|---|
@@ -149,6 +149,7 @@ Seven auto-approved tools in `src/board/tools.py`:
 | `BoardZoom` | focused view of a frame, element id(s) + neighbors, or `x,y,w,h` region — full text, bounds, and local image/snapshot paths |
 | `BoardCreate` | create a new empty canvas board (409 if name exists) |
 | `BoardPatch` | incremental semantic edits (`rename`, `add_frame`, `add_node`, `add_note`, `add_markdown`, `connect`, `update`, `delete`, `layout`) with relative placement (`right_of:`, `below:`, `inside:`) and auto-sizing |
+| `BoardValidate` | check the geometry the agent cannot see: overlapping elements, children outside their frame, dangling arrow bindings, arrow labels on cards, arrows through unrelated cards, crossing arrows, cards whose text overflows, text too small to read at fit-to-screen — FAIL / WARN lines with element ids, optionally scoped to a frame or ids. `BoardPatch` also ends each reply with the findings about what it just touched (`validate: clean` when there are none) |
 | `BoardSnapshot` | list exact local PNG paths for composited snapshots and pasted images |
 | `BoardRetireMarks` | retire handled nudge marks by `id` or timestamp watermark |
 
@@ -160,7 +161,7 @@ tools they describe. zrb lists it beside the core skills; an agent activates it 
 
 ## Use it from another agent
 
-The same seven tools are an MCP server on stdin/stdout, for an agent that is not zrb. Start
+The same eight tools are an MCP server on stdin/stdout, for an agent that is not zrb. Start
 the board, then point the client at it:
 
 ```json

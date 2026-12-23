@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import textwrap
 
 from board.scene.constants import DEFAULT_FONT_SIZE, LINE_HEIGHT
@@ -29,6 +30,22 @@ def estimate_markdown_size(title: str, markdown: str) -> tuple[float, float]:
         height += 32.0
     height = min(560.0, max(200.0, height))
     return round(width, 1), round(height, 1)
+
+
+def estimate_markdown_height(title: str, markdown: str, width: float) -> float:
+    """Estimate the height a Markdown card's content needs at *width*, wrapping long lines."""
+    lowered = markdown.lower()
+    chars_per_line = max(8.0, (width - 56.0) / 7.6)
+    rows = sum(
+        max(1, math.ceil(len(line) / chars_per_line))
+        for line in (markdown.splitlines() or [""])
+    )
+    height = 84.0 + rows * 23.0 + lowered.count("```mermaid") * 210.0
+    if any("|" in line and "---" in line for line in markdown.splitlines()):
+        height += 32.0
+    if title and len(title) + 6 > chars_per_line:
+        height += 23.0
+    return round(height, 1)
 
 
 def wrap_text(text: str, max_chars: int = 34) -> str:

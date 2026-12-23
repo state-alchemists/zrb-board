@@ -1,4 +1,4 @@
-"""The board's seven tools as an MCP server, for an agent that is not zrb.
+"""The board's eight tools as an MCP server, for an agent that is not zrb.
 
 The tool list stays single: these are `board.tools`' functions, and FastMCP derives each
 tool's schema from the signature and docstring, which already carry `purpose`. What is
@@ -14,12 +14,13 @@ from board.tools import (
     BoardRetireMarks,
     BoardSnapshot,
     BoardState,
+    BoardValidate,
     BoardZoom,
 )
 
 
 def build() -> FastMCP:
-    """An MCP server carrying the seven tools, ready to run on stdio or mount as HTTP."""
+    """An MCP server carrying the eight tools, ready to run on stdio or mount as HTTP."""
     server = FastMCP("zrb-board", mount_path="/mcp", streamable_http_path="/")
     for tool in (
         BoardState,
@@ -27,6 +28,7 @@ def build() -> FastMCP:
         BoardZoom,
         BoardCreate,
         BoardPatch,
+        BoardValidate,
         BoardSnapshot,
         BoardRetireMarks,
     ):
