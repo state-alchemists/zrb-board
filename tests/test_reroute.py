@@ -347,3 +347,21 @@ def test_saving_a_dragged_frame_keeps_routed_arrows(client, seed):
         kept = saved[arrow["id"]]
         assert kept["points"] == arrow["points"], arrow["id"]
         assert (kept["x"], kept["y"]) == (round(arrow["x"] + 90, 1), round(arrow["y"] + 40, 1))
+
+
+def test_pushing_a_block_aside_keeps_routed_arrows_that_leave_it():
+    """`add_diagram` pushes neighbours aside; an arrow from a pushed block to one that stays keeps its route."""
+    from board.scene.arrange import _Block, _shift
+    from board.scene.editor import SceneEditor
+
+    elements = _diagram()
+    editor = SceneEditor(elements)
+    b = editor.by_id["b"]
+    before = copy.deepcopy(editor.by_id["e1"])
+    _shift(editor, _Block(key="b", rect=measure_bounds(b), members={"b", "b_text"}), 0.0, 24.0)
+
+    moved = editor.by_id["e1"]
+    assert len(moved["points"]) == len(before["points"])
+    assert _is_orthogonal(moved)
+    assert arrow_points(moved)[0] == arrow_points(before)[0]
+    assert _on_edge(arrow_points(moved)[-1], measure_bounds(editor.by_id["b"]))
