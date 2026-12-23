@@ -516,6 +516,7 @@ def test_long_node_text_and_long_markdown_draw_a_warning():
         ({"op": "add_diagram", "title": "T", "nodes": [{"text": "x"}]}, "'id'"),
         ({"op": "add_diagram", "title": "T", "nodes": [{"id": "a"}], "edges": [{"from": "a", "to": "b"}]}, "not a node"),
         ({"op": "add_diagram", "title": "T", "nodes": [{"id": "a", "group": "g"}]}, "group"),
+        ({"op": "add_diagram", "title": "T", "groups": [{"id": "g"}], "nodes": [{"id": "a"}]}, "no member nodes"),
         ({"op": "add_diagram", "title": "T", "place": "left_of:f1", "nodes": [{"id": "a"}]}, "place"),
     ],
 )
@@ -546,3 +547,18 @@ def test_the_map_names_a_group_region_by_its_title():
     region = {"type": "rectangle", "customData": {"role": "group", "title": "Storage"}}
     assert digest._shape_kind(region) == "group"
     assert digest._label_of(region, {}) == "Storage"
+
+
+def test_below_moves_past_a_clash_downwards_not_sideways():
+    elements, _ = apply_patch(
+        [],
+        [
+            {"op": "add_frame", "id": "base", "title": "Base", "x": 0, "y": 0, "width": 300, "height": 200},
+            {"op": "add_frame", "id": "block", "title": "Block", "x": 0, "y": 296, "width": 300, "height": 200},
+            {"op": "add_diagram", "id": "d", "title": "D", "place": "below:base", "nodes": [{"id": "n", "text": "N"}]},
+        ],
+    )
+    active = _active(elements)
+    d, block = _box(active["d"]), _box(active["block"])
+    assert d[1] >= block[3]
+    assert d[0] == 0

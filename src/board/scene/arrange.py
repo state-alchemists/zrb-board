@@ -329,9 +329,9 @@ def find_free_spot(
         if clash is None:
             break
         if mode == "below":
-            x = clash[2] + FRAME_SEPARATION
-        else:
             y = clash[3] + FRAME_SEPARATION
+        else:
+            x = clash[2] + FRAME_SEPARATION
     return round(x, 1), round(y, 1)
 
 

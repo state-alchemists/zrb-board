@@ -198,6 +198,11 @@ def _validate(
             raise PatchError(f"add_diagram group id {name!r} is used twice")
         group_names.add(name)
     node_names: set[str] = set()
+    used_groups = {str(spec.get("group")).strip() for spec in nodes if spec.get("group")}
+    for name in sorted(group_names - used_groups):
+        raise PatchError(
+            f"group {name!r} has no member nodes; give a node \"group\": {name!r} or drop the group"
+        )
     for spec in nodes:
         name = str(spec.get("id") or "").strip()
         if not name:
