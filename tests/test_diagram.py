@@ -562,3 +562,42 @@ def test_below_moves_past_a_clash_downwards_not_sideways():
     d, block = _box(active["d"]), _box(active["block"])
     assert d[1] >= block[3]
     assert d[0] == 0
+
+
+def test_a_grouped_diagram_validates_clean():
+    """Group regions sit behind their members by design; the validator must not call that an overlap."""
+    from board.scene.validate import validate_scene
+
+    elements, _ = apply_patch(
+        [],
+        [
+            {
+                "op": "add_diagram",
+                "title": "Plan",
+                "direction": "LR",
+                "groups": [{"id": "g1", "title": "Prep"}, {"id": "g2", "title": "Loop"}],
+                "nodes": [
+                    {"id": "s0", "text": "Run old UMG locally", "group": "g1"},
+                    {"id": "fakes", "text": "Build fake peers", "group": "g1"},
+                    {"id": "case", "text": "Define case format", "group": "g1"},
+                    {"id": "corpus", "text": "Capture corpus", "group": "g2"},
+                    {"id": "green", "text": "One flow green", "group": "g2"},
+                    {"id": "inner", "text": "Port next flow", "group": "g2"},
+                    {"id": "done", "text": "Done"},
+                ],
+                "edges": [
+                    {"from": "s0", "to": "fakes", "label": "peers"},
+                    {"from": "s0", "to": "case", "label": "round trip"},
+                    {"from": "fakes", "to": "corpus"},
+                    {"from": "case", "to": "corpus", "label": "format"},
+                    {"from": "corpus", "to": "green", "label": "cases"},
+                    {"from": "green", "to": "inner"},
+                    {"from": "inner", "to": "corpus", "label": "next flow"},
+                    {"from": "inner", "to": "done", "label": "exhausted"},
+                ],
+            }
+        ],
+    )
+    findings = validate_scene(elements, "")
+    assert not [f for f in findings if f.severity == "FAIL"], findings
+    assert not [f for f in findings if f.code in ("label_on_node", "arrow_through_node")], findings

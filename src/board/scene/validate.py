@@ -186,6 +186,10 @@ def _scope_ids(
 def _is_node(el: dict[str, Any]) -> bool:
     if el.get("type") in _NOT_NODES:
         return False
+    # A diagram group region is drawn behind its members on purpose, like a frame:
+    # its members, their labels and the arrows between them sit on it by design.
+    if (el.get("customData") or {}).get("role") == "group":
+        return False
     return not (el.get("type") == "text" and el.get("containerId"))
 
 
