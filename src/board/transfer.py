@@ -293,6 +293,13 @@ def plan_transfer(
                 new_target = mapping.get(str(binding.get("elementId")))
                 el[key] = {**binding, "elementId": new_target} if new_target else None
         el["groupIds"] = [group_map[str(g)] for g in el.get("groupIds") or []]
+        # A diagram node (and a group title) names its group region by element id.
+        custom = el.get("customData")
+        if isinstance(custom, dict) and custom.get("group"):
+            region = mapping.get(str(custom["group"]))
+            el["customData"] = {**custom, "group": region} if region else {
+                key: value for key, value in custom.items() if key != "group"
+            }
         file_id = str(el.get("fileId") or "")
         if el.get("type") == "image" and file_id:
             meta = source_files.get(file_id)

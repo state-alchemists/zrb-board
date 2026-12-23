@@ -347,3 +347,31 @@ def test_map_since_rev_reports_the_transfer_on_both_boards(client, split):
     big_map = client.get(f"/api/boards/big/map.md?since_rev={big_rev}").text
     assert "from board big" in small_map
     assert "to board small" in big_map
+
+
+def test_diagram_group_references_follow_renamed_regions(store):
+    """A diagram node names its group region by id; a rename on transfer must carry it along."""
+    diagram = {
+        "op": "add_diagram", "frame": None, "title": "Plan",
+        "groups": [{"id": "g1", "title": "Prep"}],
+        "nodes": [{"id": "a", "text": "A", "group": "g1"}, {"id": "b", "text": "B", "group": "g1"}],
+        "edges": [{"from": "a", "to": "b"}],
+    }
+    diagram.pop("frame")
+    store.create("src")
+    store.create("dst")
+    _patch(store, "src", [diagram])
+    _patch(store, "dst", [diagram])  # the target already uses g1, a, b and the frame id
+
+    frame_id = next(el["id"] for el in store.read("src").active_elements() if el["type"] == "frame")
+    result = store.transfer("src", "dst", frame_id)
+
+    mapping = result["mapping"]
+    region = mapping["g1"]
+    assert region != "g1"
+    moved = _active(store.read("dst"))
+    assert moved[mapping["a"]]["customData"]["group"] == region
+    assert moved[mapping["b"]]["customData"]["group"] == region
+    assert moved[mapping["g1_title"]]["customData"]["group"] == region
+    # The target's own diagram still points at its own region.
+    assert moved["a"]["customData"]["group"] == "g1"
