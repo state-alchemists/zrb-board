@@ -549,3 +549,53 @@ export function parseRoute(pathname) {
   }
   return { view: "list", name: null };
 }
+
+/**
+ * A measured content height is only worth recording when it moved by more than
+ * this many scene units. Sub-pixel layout jitter must not bump the element's
+ * version: that would save the board again, and again, for nothing.
+ */
+export const CONTENT_HEIGHT_TOLERANCE = 2;
+
+/**
+ * Turn a card's layout measurements into the scene-unit content height that is
+ * stored as `customData.contentHeight`.
+ *
+ * `offsetHeight`/`offsetWidth` ignore CSS transforms, so they are normally
+ * already scene units (Excalidraw sizes the embeddable in scene units and
+ * scales it by the zoom). Should the host ever size the card in screen pixels
+ * instead, `sceneWidth / renderedWidth` is exactly the factor that undoes the
+ * canvas zoom, so the result does not depend on the camera either way.
+ *
+ * Returns null when there is nothing trustworthy to record.
+ */
+export function measureContentHeight({
+  headerHeight,
+  bodyPaddingY,
+  proseHeight,
+  renderedWidth,
+  sceneWidth,
+}) {
+  const parts = [headerHeight, bodyPaddingY, proseHeight].map(Number);
+  if (parts.some((n) => !Number.isFinite(n) || n < 0)) return null;
+  const rendered = Number(renderedWidth);
+  const scene = Number(sceneWidth);
+  let scale = 1;
+  if (Number.isFinite(rendered) && rendered > 0 && Number.isFinite(scene) && scene > 0) {
+    scale = scene / rendered;
+  }
+  const total = (parts[0] + parts[1] + parts[2]) * scale;
+  if (!(total > 0)) return null;
+  return Math.round(total);
+}
+
+/**
+ * Should `next` replace the content height already stored on the element?
+ * True for a first measurement and for any change larger than the tolerance.
+ */
+export function shouldRecordContentHeight(previous, next) {
+  if (!Number.isFinite(next) || next <= 0) return false;
+  const prev = Number(previous);
+  if (!Number.isFinite(prev) || prev <= 0) return true;
+  return Math.abs(next - prev) > CONTENT_HEIGHT_TOLERANCE;
+}

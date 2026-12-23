@@ -10,12 +10,14 @@ import {
   isBoardEmbedLink,
   isMarkdownCardElement,
   isMarkdownEmbedLink,
+  measureContentHeight,
   parseRoute,
   partitionFiles,
   planPostSaveSync,
   reconcileElements,
   sceneSignature,
   selectionContext,
+  shouldRecordContentHeight,
   slugifyBoardName,
   toggleMarkdownCheckbox,
 } from '../frontend/src/helpers.js';
@@ -354,4 +356,52 @@ test('collapsedTitlePx keeps the title between nine and eighteen pixels', () => 
   // A missing width or bucket falls back rather than dividing by zero.
   assert.ok(Number.isFinite(collapsedTitlePx(undefined, 0.2)));
   assert.ok(Number.isFinite(collapsedTitlePx(640, 0)));
+});
+
+test('measureContentHeight adds the card chrome to the prose and rounds', () => {
+  assert.equal(
+    measureContentHeight({
+      headerHeight: 38,
+      bodyPaddingY: 24,
+      proseHeight: 877.6,
+      renderedWidth: 460,
+      sceneWidth: 460,
+    }),
+    940,
+  );
+});
+
+test('measureContentHeight divides out the zoom when the card is sized in screen pixels', () => {
+  // Same card measured at 50% zoom: every layout px is two scene units.
+  assert.equal(
+    measureContentHeight({
+      headerHeight: 19,
+      bodyPaddingY: 12,
+      proseHeight: 100,
+      renderedWidth: 230,
+      sceneWidth: 460,
+    }),
+    262,
+  );
+});
+
+test('measureContentHeight refuses measurements it cannot trust', () => {
+  const ok = { headerHeight: 38, bodyPaddingY: 24, proseHeight: 100, renderedWidth: 400, sceneWidth: 400 };
+  assert.equal(measureContentHeight({ ...ok, proseHeight: NaN }), null);
+  assert.equal(measureContentHeight({ ...ok, headerHeight: -1 }), null);
+  assert.equal(measureContentHeight({ headerHeight: 0, bodyPaddingY: 0, proseHeight: 0 }), null);
+  // An unknown width leaves the layout px as they are.
+  assert.equal(measureContentHeight({ ...ok, renderedWidth: 0 }), 162);
+});
+
+test('shouldRecordContentHeight records a first value and moves past the tolerance only', () => {
+  assert.equal(shouldRecordContentHeight(undefined, 500), true);
+  assert.equal(shouldRecordContentHeight(null, 500), true);
+  assert.equal(shouldRecordContentHeight(500, 500), false);
+  assert.equal(shouldRecordContentHeight(500, 502), false);
+  assert.equal(shouldRecordContentHeight(500, 498), false);
+  assert.equal(shouldRecordContentHeight(500, 503), true);
+  assert.equal(shouldRecordContentHeight(500, 400), true);
+  assert.equal(shouldRecordContentHeight(500, NaN), false);
+  assert.equal(shouldRecordContentHeight(500, 0), false);
 });

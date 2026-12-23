@@ -19,6 +19,7 @@ import {
   reconcileElements,
   sceneSignature,
   selectionContext,
+  shouldRecordContentHeight,
 } from "./helpers.js";
 import { setCollapseBelow, setZoom } from "./zoomStore.js";
 
@@ -509,17 +510,23 @@ export default function CanvasView({ name, onBack, onOpen }) {
     const next = current.map((el) => {
       if (!el || el.id !== elementId) return el;
       changed = true;
+      const customData = {
+        ...(el.customData || {}),
+        kind: "markdown",
+        title: patch.title ?? el.customData?.title ?? "",
+        markdown: patch.markdown ?? el.customData?.markdown ?? "",
+      };
+      // A measurement of the old text says nothing about the new text: drop it
+      // and let the card measure again.
+      if (customData.markdown !== (el.customData?.markdown ?? "")) {
+        delete customData.contentHeight;
+      }
       return {
         ...el,
         version: Number(el.version || 0) + 1,
         versionNonce: Math.floor(Math.random() * 2_000_000_000),
         updated: Date.now(),
-        customData: {
-          ...(el.customData || {}),
-          kind: "markdown",
-          title: patch.title ?? el.customData?.title ?? "",
-          markdown: patch.markdown ?? el.customData?.markdown ?? "",
-        },
+        customData,
       };
     });
     if (!changed) return;
@@ -529,6 +536,32 @@ export default function CanvasView({ name, onBack, onOpen }) {
       flushSave();
     }, 300);
   }, [flushSave]);
+
+  // The card reports how tall its content renders; record it on the element so
+  // it travels through the normal save. `updateScene` fires onChange, which
+  // schedules that save, so no timer of our own.
+  const handleMeasureMarkdownCard = useCallback((elementId, contentHeight) => {
+    const api = apiRef.current;
+    if (!api) return;
+    const current = api.getSceneElementsIncludingDeleted();
+    let changed = false;
+    const next = current.map((el) => {
+      if (!el || el.id !== elementId || el.isDeleted) return el;
+      // Re-check against the live element: the card's view of it may be stale.
+      if (!shouldRecordContentHeight(el.customData?.contentHeight, contentHeight)) {
+        return el;
+      }
+      changed = true;
+      return {
+        ...el,
+        version: Number(el.version || 0) + 1,
+        versionNonce: Math.floor(Math.random() * 2_000_000_000),
+        updated: Date.now(),
+        customData: { ...(el.customData || {}), contentHeight },
+      };
+    });
+    if (changed) api.updateScene({ elements: next });
+  }, []);
 
   const handleAddMarkdownCard = useCallback(() => {
     const api = apiRef.current;
@@ -627,10 +660,19 @@ export default function CanvasView({ name, onBack, onOpen }) {
           startEditing={editingCardId === element.id}
           onClearStartEditing={clearEditingCard}
           onUpdate={handleUpdateMarkdownCard}
+          onMeasure={handleMeasureMarkdownCard}
         />
       );
     },
-    [allBoards, editingCardId, clearEditingCard, handleUpdateMarkdownCard, name, onOpen],
+    [
+      allBoards,
+      editingCardId,
+      clearEditingCard,
+      handleUpdateMarkdownCard,
+      handleMeasureMarkdownCard,
+      name,
+      onOpen,
+    ],
   );
 
   if (loadError) {

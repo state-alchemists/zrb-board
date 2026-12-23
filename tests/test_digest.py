@@ -155,3 +155,79 @@ def test_map_summarizes_markdown_cards_and_zoom_returns_full_markdown(store):
     assert "~~~~markdown" in zoom
     assert "Client->>API: POST /login" in zoom
     assert "| Auth | Core |" in zoom
+
+
+def _card_board(store, **custom):
+    store.create("cards", title="Cards")
+    els, _ = scene.apply_patch(
+        [],
+        [{"op": "add_markdown", "id": "c1", "title": "Plan", "markdown": "- a\n- b", "width": 400, "height": 560}],
+    )
+    els[0]["customData"].update(custom)
+    store.save("cards", els, actor="user")
+    return store.read("cards")
+
+
+def test_markdown_card_reports_overflow_from_the_browser_measurement(store):
+    board = _card_board(store, contentHeight=940)
+    assert "[overflows: content 940 > card 560]" in digest.build_map(board)
+    assert "[overflows: content 940 > card 560]" in digest.build_zoom(board, "c1")
+
+
+def test_markdown_card_reports_fits_within_the_tolerance(store):
+    board = _card_board(store, contentHeight=300)
+    assert "[fits]" in digest.build_map(board)
+    assert "[fits]" in digest.build_zoom(board, "c1")
+    assert "overflows" not in digest.build_map(_card_board_at(store, 561))
+
+
+def _card_board_at(store, content):
+    board = store.read("cards")
+    els = board.elements
+    els[0]["customData"]["contentHeight"] = content
+    els[0]["version"] += 1
+    store.save("cards", els, actor="user")
+    return store.read("cards")
+
+
+def test_unmeasured_markdown_card_is_silent_in_map_and_flagged_in_zoom(store):
+    board = _card_board(store)
+    mapped = digest.build_map(board)
+    assert "fits" not in mapped and "overflows" not in mapped and "unmeasured" not in mapped
+    assert "[unmeasured]" in digest.build_zoom(board, "c1")
+
+
+def _title_only_board(store, **custom):
+    store.create("empty", title="Empty")
+    els, _ = scene.apply_patch(
+        [], [{"op": "add_markdown", "id": "t1", "title": "Only a title", "width": 400, "height": 300}]
+    )
+    els[0]["customData"].update(custom)
+    store.save("empty", els, actor="user")
+    return store.read("empty")
+
+
+def test_title_only_markdown_card_unmeasured_keeps_empty_and_flags_zoom(store):
+    board = _title_only_board(store)
+    zoom = digest.build_zoom(board, "t1")
+    assert "[unmeasured] (empty)" in zoom
+    mapped = digest.build_map(board)
+    assert "unmeasured" not in mapped and "overflows" not in mapped
+
+
+def test_title_only_markdown_card_measured_shows_fit_note(store):
+    board = _title_only_board(store, contentHeight=420)
+    assert "[overflows: content 420 > card 300] (empty)" in digest.build_zoom(board, "t1")
+    assert "[overflows: content 420 > card 300]" in digest.build_map(board)
+    board = _title_only_board_fit(store)
+    assert "[fits] (empty)" in digest.build_zoom(board, "t1")
+    assert "[fits]" in digest.build_map(board)
+
+
+def _title_only_board_fit(store):
+    board = store.read("empty")
+    els = board.elements
+    els[0]["customData"]["contentHeight"] = 80
+    els[0]["version"] += 1
+    store.save("empty", els, actor="user")
+    return store.read("empty")

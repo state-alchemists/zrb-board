@@ -2,7 +2,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom";
 import DOMPurify from "dompurify";
 import { Marked } from "marked";
-import { toggleMarkdownCheckbox } from "./helpers.js";
+import {
+  measureContentHeight,
+  shouldRecordContentHeight,
+  toggleMarkdownCheckbox,
+} from "./helpers.js";
 import { useCardZoom } from "./zoomStore.js";
 
 let mermaidPromise = null;
@@ -175,6 +179,7 @@ export default function MarkdownCard({
   startEditing = false,
   onClearStartEditing,
   onUpdate,
+  onMeasure,
 }) {
   const custom = element.customData || {};
   const title = typeof custom.title === "string" ? custom.title : "";
@@ -194,6 +199,9 @@ export default function MarkdownCard({
   const collapsed = cardZoom.collapsed;
   const prevSavedRef = useRef({ title, markdown });
   const bodyRef = useRef(null);
+  const cardRef = useRef(null);
+  const headerRef = useRef(null);
+  const proseRef = useRef(null);
   const dialogBodyRef = useRef(null);
   const textareaRef = useRef(null);
 
@@ -256,6 +264,56 @@ export default function MarkdownCard({
   }, [mode, closeDialog]);
 
   const saved = useMemo(() => compileMarkdown(markdown), [markdown]);
+
+  // Tell the canvas how tall this card's content really is, so the agent (which
+  // only reads text) can see whether the box hides any of it. Measured from the
+  // uncropped prose, not the scroll box, so a roomy card reports what it needs
+  // rather than what it has. A collapsed card draws a title only: nothing to
+  // measure, and nothing worth recording.
+  const recordedHeight = custom.contentHeight;
+  const recordedHeightRef = useRef(recordedHeight);
+  recordedHeightRef.current = recordedHeight;
+  useEffect(() => {
+    if (collapsed) return undefined;
+    const card = cardRef.current;
+    const header = headerRef.current;
+    const body = bodyRef.current;
+    const prose = proseRef.current;
+    if (!card || !header || !body || !prose || typeof onMeasure !== "function") {
+      return undefined;
+    }
+    let timer = null;
+    function measure() {
+      const style = window.getComputedStyle(body);
+      const next = measureContentHeight({
+        headerHeight: header.offsetHeight,
+        bodyPaddingY:
+          (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0),
+        proseHeight: prose.offsetHeight,
+        renderedWidth: card.offsetWidth,
+        sceneWidth: element.width,
+      });
+      if (next !== null && shouldRecordContentHeight(recordedHeightRef.current, next)) {
+        onMeasure(element.id, next);
+      }
+    }
+    // Wait for layout to settle: a resize drag, a mermaid diagram or a late web
+    // font each change the height many times in a row.
+    function schedule() {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(measure, 350);
+    }
+    schedule();
+    const observer =
+      typeof ResizeObserver === "function" ? new ResizeObserver(schedule) : null;
+    observer?.observe(prose);
+    observer?.observe(card);
+    return () => {
+      if (timer) clearTimeout(timer);
+      observer?.disconnect();
+    };
+  }, [collapsed, onMeasure, element.id, element.width, saved.html]);
+
   // Preview renders the current draft so switching from Edit shows what Done
   // will save; read mode with no edits reuses the saved compilation.
   const dialogPreview = useMemo(() => {
@@ -386,11 +444,12 @@ export default function MarkdownCard({
 
   return (
     <div
+      ref={cardRef}
       className={`md-card ${isDark ? "is-dark" : ""}`}
       style={cardBg ? { backgroundColor: cardBg } : undefined}
       onWheel={handleWheel}
     >
-      <div className="md-card-header">
+      <div ref={headerRef} className="md-card-header">
         <div className="md-card-title-wrap">
           <span className="md-card-badge">MD</span>
           <span className="md-card-title">{title || "Markdown"}</span>
@@ -432,11 +491,12 @@ export default function MarkdownCard({
       >
         {markdown.trim() ? (
           <div
+            ref={proseRef}
             className="md-card-prose"
             dangerouslySetInnerHTML={{ __html: saved.html }}
           />
         ) : (
-          <div className="md-card-empty">Empty card — click Edit to add Markdown, tables, or Mermaid.</div>
+          <div ref={proseRef} className="md-card-empty">Empty card — click Edit to add Markdown, tables, or Mermaid.</div>
         )}
       </div>
 

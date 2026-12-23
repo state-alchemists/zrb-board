@@ -204,3 +204,34 @@ def test_split_title_operation_refuses_a_blank_or_repeated_rename():
                 {"op": "rename", "title": "Two"},
             ]
         )
+
+
+def _measured_markdown_card():
+    elements, _ = scene.apply_patch(
+        [],
+        [{"op": "add_markdown", "id": "c1", "title": "T", "markdown": "one", "width": 400}],
+    )
+    elements[0]["customData"]["contentHeight"] = 900
+    return elements
+
+
+def test_update_drops_content_height_when_markdown_changes():
+    elements, _ = scene.apply_patch(
+        _measured_markdown_card(), [{"op": "update", "id": "c1", "markdown": "two"}]
+    )
+    assert "contentHeight" not in elements[0]["customData"]
+
+
+def test_update_drops_content_height_when_width_changes():
+    elements, _ = scene.apply_patch(
+        _measured_markdown_card(), [{"op": "update", "id": "c1", "width": 600}]
+    )
+    assert "contentHeight" not in elements[0]["customData"]
+
+
+def test_update_keeps_content_height_when_text_and_width_are_unchanged():
+    elements, _ = scene.apply_patch(
+        _measured_markdown_card(),
+        [{"op": "update", "id": "c1", "title": "Renamed", "height": 700, "markdown": "one", "width": 400}],
+    )
+    assert elements[0]["customData"]["contentHeight"] == 900

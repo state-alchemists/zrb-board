@@ -354,3 +354,31 @@ def test_save_leaves_the_changes_alone_when_the_title_stays(store):
     saved, changes = store.save("plain", created.elements, rev=created.rev, title="Plain")
     assert saved.rev == created.rev
     assert changes == []
+
+
+def _measured_card(height=940):
+    return {
+        "id": "c1",
+        "type": "embeddable",
+        "x": 0,
+        "y": 0,
+        "width": 400,
+        "height": 300,
+        "version": 1,
+        "versionNonce": 1,
+        "isDeleted": False,
+        "link": "https://zrb-board.local/markdown",
+        "customData": {"kind": "markdown", "title": "T", "markdown": "x", "contentHeight": height},
+    }
+
+
+def test_save_keeps_the_browser_measured_content_height(store):
+    store.create("m", title="M")
+    board, _ = store.save("m", [_measured_card()], actor="user")
+    assert board.elements[0]["customData"]["contentHeight"] == 940
+    # A stale-rev merge (agent saved meanwhile) keeps the newer element whole.
+    newer = _measured_card(1200)
+    newer["version"] = 2
+    merged, _ = store.save("m", [newer], rev="stale", actor="user")
+    assert store.read("m").elements[0]["customData"]["contentHeight"] == 1200
+    assert merged.elements[0]["customData"]["markdown"] == "x"

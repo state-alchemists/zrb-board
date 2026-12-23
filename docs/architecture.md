@@ -55,6 +55,13 @@ Markdown cards as standard Excalidraw `embeddable` elements (`customData.kind = 
   untouched, which keeps a hand-laid elbow as it was drawn.
 - Because raw Markdown source lives in `customData.markdown`, the agent reads tables,
   checklists, and Mermaid diagrams losslessly via `BoardZoom` with zero OCR.
+- The agent cannot see whether a card's text overflows its box, and the server only estimates
+  size from character counts. So the browser measures the rendered content height (title
+  included, in scene units, never while a card is collapsed to its title) and records it as
+  `customData.contentHeight` through the normal save, only when it moved by more than 2 units.
+  `BoardMap`/`BoardZoom` print `[fits]` or `[overflows: content 940 > card 560]` from it
+  (`BoardZoom` prints `[unmeasured]` before a browser has seen the card). An agent `update`
+  that changes a card's markdown or width drops the value, so the open browser measures again.
 
 ## 3. Token-efficient tiered digests (`BoardMap` vs `BoardZoom`)
 

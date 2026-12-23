@@ -31,3 +31,4 @@ LINE_HEIGHT = 1.25
 DEFAULT_FONT_FAMILY = 5
 MARKDOWN_EMBED_LINK = "https://zrb-board.local/markdown"
 BOARD_EMBED_LINK = "https://zrb-board.local/board"
+CONTENT_HEIGHT_KEY = "contentHeight"  # customData: browser-measured card content height
