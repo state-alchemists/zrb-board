@@ -9,7 +9,7 @@
  * The stored value is a bucket, not the raw zoom — see `collapseBucket`.
  */
 import { useSyncExternalStore } from "react";
-import { COLLAPSE_BELOW, collapseBucket, collapsedTitlePx } from "./helpers.js";
+import { COLLAPSE_BELOW, collapseBucket, collapsedTitleFit } from "./helpers.js";
 
 let bucket = null;
 // The last camera zoom exactly as Excalidraw reported it, kept so a threshold
@@ -66,10 +66,15 @@ export function getZoomBucket() {
  */
 export function useCardZoom(cardWidth, cardHeight) {
   const zoom = useSyncExternalStore(subscribeZoom, getZoomBucket);
-  if (zoom === null) return { collapsed: false, titleFontSize: 0 };
+  if (zoom === null) return { collapsed: false, titleFontSize: 0, titleLines: 0 };
   // The card is drawn inside the canvas transform, so a font size in card units
   // shrinks with the zoom. Dividing the wanted on-screen size by the zoom keeps
   // the title legible however far out the camera is.
-  const screenPx = collapsedTitlePx(cardWidth, zoom, cardHeight);
-  return { collapsed: true, titleFontSize: Math.max(10, Math.round(screenPx / zoom)) };
+  const { px, lines } = collapsedTitleFit(cardWidth, zoom, cardHeight);
+  // px is 0 when the card is too short for readable text: the card draws no title.
+  return {
+    collapsed: true,
+    titleFontSize: px > 0 ? Math.max(1, Math.round(px / zoom)) : 0,
+    titleLines: lines,
+  };
 }

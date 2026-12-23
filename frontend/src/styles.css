@@ -510,7 +510,10 @@ body,
 .md-card--collapsed {
   align-items: center;
   justify-content: center;
-  padding: 5%;
+  /* In em, not %: a percentage padding is a share of the card's WIDTH on every
+     side, so a wide, short card lost its whole height to it. TITLE_PAD_EM in
+     helpers.js mirrors this value. */
+  padding: 0.35em;
   text-align: center;
 }
 
@@ -1139,7 +1142,7 @@ body,
   justify-content: center;
   gap: 0;
   text-align: center;
-  padding: 5%;
+  padding: 0.35em;
 }
 
 .board-card-collapsed-title {

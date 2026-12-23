@@ -277,7 +277,7 @@ test('createBoardCardElement keeps the target name and never opens anything', ()
 import {
   COLLAPSE_BELOW,
   collapseBucket,
-  collapsedTitlePx,
+  collapsedTitleFit,
   matchesBoardQuery,
   relativeLuminance,
   tilePalette,
@@ -346,16 +346,39 @@ test('collapseBucket quantises a zoomed-out camera to steps of 0.02', () => {
   assert.equal(collapseBucket(0.001), 0.02);
 });
 
-test('collapsedTitlePx keeps the title between nine and eighteen pixels', () => {
-  assert.equal(collapsedTitlePx(640, 0.34), 18);
-  assert.ok(Math.abs(collapsedTitlePx(640, 0.18) - 12.8) < 1e-9);
-  assert.equal(collapsedTitlePx(120, 0.1), 9);
+test('collapsedTitleFit keeps the title between nine and eighteen pixels', () => {
+  assert.equal(collapsedTitleFit(640, 0.34).px, 18);
+  assert.ok(Math.abs(collapsedTitleFit(640, 0.18).px - 12.8) < 1e-9);
+  assert.equal(collapsedTitleFit(120, 0.1).px, 9);
   // A short card sizes its title by its height, so the last line is not clipped.
-  assert.ok(collapsedTitlePx(320, 0.34, 140) < collapsedTitlePx(320, 0.34));
-  assert.ok(Math.abs(collapsedTitlePx(320, 0.34, 140) - 9.52) < 1e-9);
+  assert.ok(collapsedTitleFit(320, 0.34, 140).px < collapsedTitleFit(320, 0.34).px);
+  assert.ok(Math.abs(collapsedTitleFit(320, 0.34, 140).px - 9.52) < 1e-9);
   // A missing width or bucket falls back rather than dividing by zero.
-  assert.ok(Number.isFinite(collapsedTitlePx(undefined, 0.2)));
-  assert.ok(Number.isFinite(collapsedTitlePx(640, 0)));
+  assert.ok(Number.isFinite(collapsedTitleFit(undefined, 0.2).px));
+  assert.ok(Number.isFinite(collapsedTitleFit(640, 0).px));
+});
+
+test('collapsedTitleFit gives a short card only the lines it has room for', () => {
+  // 192 x 30 on screen: two lines of nine pixels (and padding) fit, a third would be cut.
+  assert.deepEqual(collapsedTitleFit(640, 0.3, 100), { px: 9, lines: 2 });
+  // A wide, short heading card — 1008 x 104 at 20% — keeps one readable line: its
+  // padding follows the title, not the card's width, so it does not eat the height.
+  assert.deepEqual(collapsedTitleFit(1008, 0.2, 104), { px: 9, lines: 1 });
+  // A tall card gets as many lines as its height holds (capped at six); an
+  // unknown height does not limit it.
+  assert.equal(collapsedTitleFit(640, 0.34, 400).lines, 5);
+  assert.equal(collapsedTitleFit(640, 0.34, 1000).lines, 6);
+  assert.equal(collapsedTitleFit(640, 0.34).lines, 6);
+});
+
+test('collapsedTitleFit shrinks the font before it clips a line, then drops the title', () => {
+  // 128 x 12 on screen: nine pixels plus padding would overflow, so the font shrinks.
+  const squeezed = collapsedTitleFit(640, 0.2, 60);
+  assert.ok(squeezed.px < 9 && squeezed.px >= 5);
+  assert.equal(squeezed.lines, 1);
+  assert.ok(squeezed.px * (1.16 + 2 * 0.35) <= 60 * 0.2 + 1e-9);
+  // 30 x 4 on screen: nothing legible fits, so there is no title at all.
+  assert.deepEqual(collapsedTitleFit(300, 0.1, 40), { px: 0, lines: 0 });
 });
 
 test('measureContentHeight adds the card chrome to the prose and rounds', () => {
