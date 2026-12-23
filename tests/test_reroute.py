@@ -7,7 +7,7 @@ import pytest
 from board.scene import apply_patch
 from board.scene.anchors import reanchor_stranded_arrows
 from board.scene.geometry import measure_bounds
-from board.scene.reroute import arrow_points, label_anchor
+from board.scene.reroute import arrow_points
 from board.scene.validate import validate_scene
 
 GATE_CODES = {"arrow_through_node", "label_on_node"}
