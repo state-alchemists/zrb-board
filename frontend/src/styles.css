@@ -986,7 +986,7 @@ body,
 }
 
 /* Prose fills the dialog.
-   Go's call on 2026-12-25: he wants text flowing across the room, not held to
+   Text flows across the room, not held to
    a column. A 60ch cap put about 85 characters on a line in a 1,064px dialog
    and read as a narrow ribbon; the prose blocks now take the same width as the
    tables, code blocks and Mermaid diagrams beside them. */
