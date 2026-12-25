@@ -110,7 +110,9 @@ zrb board help          # zrb-board --help
 ```
 
 Each task hands back the line its command prints, so the two spellings say the same thing.
-`zrb-board` itself is unchanged, and still works without zrb installed.
+`zrb-board` itself is unchanged, and still works without zrb installed. The zrb side needs
+zrb 4.21.0 or newer, the first release with `zrb.plugin`; the `zrb` extra declares that floor
+(`pip install zrb-board[zrb]`).
 
 ## Working on the canvas
 
