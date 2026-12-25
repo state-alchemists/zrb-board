@@ -17,7 +17,7 @@ from board.scene.arrange import (
     push_overlapping,
 )
 from board.scene.constants import DEFAULT_GAP, FRAME_HEADER_PAD, FRAME_PAD
-from board.scene.editor import SceneEditor
+from board.scene.editor import SceneEditor, require_finite_point
 from board.scene.elements import create_base_element, create_text_element, resolve_colors
 from board.scene.errors import PatchError
 from board.scene.geometry import create_unique_id
@@ -124,7 +124,7 @@ def add_diagram(editor: SceneEditor, operation: dict[str, Any]) -> None:
             frame_id,
         }
         if operation.get("x") is not None and operation.get("y") is not None:
-            spot = (float(operation["x"]), float(operation["y"]))
+            spot = require_finite_point(operation["x"], operation["y"], "x and y")
         else:
             spot = find_free_spot(editor, width, height, operation.get("place"), temporary)
         origin = (spot[0] + FRAME_PAD, spot[1] + FRAME_HEADER_PAD)

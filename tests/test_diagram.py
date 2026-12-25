@@ -539,6 +539,8 @@ def test_long_node_text_and_long_markdown_draw_a_warning():
         ({"op": "add_diagram", "title": "T", "groups": [{"id": "g"}], "nodes": [{"id": "a"}]}, "no member nodes"),
         ({"op": "add_diagram", "title": "T", "place": "left_of:f1", "nodes": [{"id": "a"}]}, "place"),
         ({"op": "add_diagram", "title": "T", "place": "next to the other one", "nodes": [{"id": "a"}]}, '"x,y"'),
+        ({"op": "add_diagram", "title": "T", "place": "9" * 400 + ",0", "nodes": [{"id": "a"}]}, "must be finite"),
+        ({"op": "add_diagram", "title": "T", "x": float("inf"), "y": 0, "nodes": [{"id": "a"}]}, "must be finite"),
     ],
 )
 def test_add_diagram_explains_a_bad_request(op, fragment):

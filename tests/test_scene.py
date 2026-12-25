@@ -283,3 +283,28 @@ def test_place_saying_auto_still_falls_through_to_the_packer():
     )
     active = _by_id(elements)
     assert active["c2"]["x"] > active["c1"]["x"]
+
+
+def test_a_coordinate_too_large_to_hold_is_refused():
+    """Enough digits make `float()` return `inf`, which the response encoder then refuses."""
+    with pytest.raises(PatchError) as failure:
+        scene.apply_patch(
+            [],
+            [
+                {"op": "add_markdown", "id": "c1", "title": "T", "markdown": "one"},
+                {"op": "update", "id": "c1", "place": "9" * 400 + ",0"},
+            ],
+        )
+    assert "must be finite" in str(failure.value)
+
+
+def test_an_x_field_too_large_to_hold_is_refused():
+    with pytest.raises(PatchError) as failure:
+        scene.apply_patch(
+            [],
+            [
+                {"op": "add_markdown", "id": "c1", "title": "T", "markdown": "one"},
+                {"op": "update", "id": "c1", "x": float("inf"), "y": 0},
+            ],
+        )
+    assert "must be finite" in str(failure.value)

@@ -97,7 +97,9 @@ Instead of asking an LLM to emit 40-field Excalidraw JSON or compute pixel coord
 - Relative placement (`right_of:<id>`, `below:<id>`, `inside:<frame_id>`, `auto`), an absolute
   corner (`"x,y"` in `place`, or the `x`/`y` fields on `update`) and a
   layered auto-layout (`layout`, `add_diagram`) prevent overlapping piles of boxes. A `place`
-  string that names no directive and no corner is refused rather than read as `auto`. When no
+  string that names no directive and no corner is refused rather than read as `auto`, and a
+  corner whose number is too large to hold as a finite float is refused too — an `inf` reaches
+  the saved scene, which the response encoder then rejects. When no
   free spot is within reach, the element is placed where it overlaps least and the patch
   result says so.
 - `BoardValidate` (`GET /api/boards/{name}/validate.md`) checks the geometry the agent

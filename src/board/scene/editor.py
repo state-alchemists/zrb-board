@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import math
 import re
 from typing import Any
 
@@ -31,17 +32,35 @@ _PLACE_HELP = (
 )
 
 
+def require_finite_point(x: float, y: float, source: str) -> tuple[float, float]:
+    """`(x, y)` as floats, refusing a point no scene can hold.
+
+    A decimal with enough digits becomes `inf` on the way through `float()`, and an infinite
+    coordinate is written into the saved scene and then refused by the response encoder — the
+    caller gets a 500 for a patch that has already landed.
+    """
+    point = (float(x), float(y))
+    if not all(math.isfinite(value) for value in point):
+        raise PatchError(f"{source} must be finite: {point[0]!r}, {point[1]!r}")
+    return point
+
+
 def parse_coordinate(placement: str) -> tuple[float, float] | None:
     """The corner a `place` string names when it holds a coordinate rather than a directive.
 
     `place` took directives alone — `right_of:<id>`, `auto` — and anything else fell through
     to `auto` without a word. A coordinate now reads as itself: `"352,1071"` is the top-left
-    corner, the same as passing `x` and `y`. An empty string still means auto.
+    corner, the same as passing `x` and `y`. An empty string still means auto, and a coordinate
+    too large to hold is refused rather than turned into `inf`.
     """
     match = _COORDINATE.match(placement.strip())
     if match is None:
         return None
-    return float(match.group(1)), float(match.group(2))
+    return require_finite_point(
+        float(match.group(1)),
+        float(match.group(2)),
+        "the coordinate",
+    )
 
 
 class SceneEditor:
@@ -92,7 +111,7 @@ class SceneEditor:
         gap: float = DEFAULT_GAP,
     ) -> tuple[float, float]:
         if x is not None and y is not None:
-            return float(x), float(y)
+            return require_finite_point(x, y, "x and y")
 
         placement = (place or "").strip()
         coordinate = parse_coordinate(placement)
