@@ -106,7 +106,11 @@ Instead of asking an LLM to emit 40-field Excalidraw JSON or compute pixel coord
   spills out of its shape, and text unreadably small at fit-to-screen (WARN). Every patch
   reply carries the findings that involve the elements it created or changed. A Markdown
   card's content is never checked for fit: the card scrolls and Read opens it whole.
-- `add_diagram` takes a graph (nodes, labelled edges, optional groups) and never coordinates.
+- `add_diagram` takes a graph (nodes, labelled edges, optional groups) and never a coordinate for
+  any of its nodes — the engine decides their places. The diagram's *frame* may be anchored
+  instead: `x` and `y`, or the same corner written as `"x,y"` in `place`, says where its top-left
+  goes while the engine still sizes it. Every other `place` value is relative (`auto`,
+  `right_of:<id>`, `below:<id>`), and one that names nothing is refused.
   `scene/graph_layout.py` is a deterministic pure-Python layered engine: DFS cycle breaking
   (back edges are reversed for layering but drawn in their real direction), longest-path
   layering, dummy slots for long edges, barycenter crossing reduction that keeps groups

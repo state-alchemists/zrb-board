@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from board.scene.constants import DEFAULT_GAP, FRAME_HEADER_PAD, FRAME_PAD
-from board.scene.editor import SceneEditor
+from board.scene.editor import SceneEditor, parse_coordinate
 from board.scene.elements import bump_element
 from board.scene.errors import PatchError
 from board.scene.geometry import Bounds, bounds_overlap, measure_bounds
@@ -26,6 +26,11 @@ from board.scene.graph_layout import (
 
 FRAME_SEPARATION = 96.0  # clear space kept between two frames
 PUSH_SEPARATION = FRAME_SEPARATION / 2.0
+
+_DIAGRAM_PLACE_HELP = (
+    "unknown place directive {placement!r} for a diagram; "
+    'use auto, right_of:<id>, below:<id>, or "x,y"'
+)
 
 
 @dataclass
@@ -290,19 +295,25 @@ def find_free_spot(
     place: str | None,
     exclude: set[str],
 ) -> tuple[float, float]:
-    """A top-left corner for a *width* x *height* frame that overlaps no frame or loose element."""
+    """A top-left corner for a *width* x *height* frame that overlaps no frame or loose element.
+
+    A `place` string naming a coordinate is that corner, taken as given: the diagram's own
+    `x` and `y` fields skip this function entirely, so honouring the number is what keeps
+    the two spellings of one request saying the same thing. Everything else is placed clear
+    of what is already on the scene.
+    """
+    placement = (place or "").strip()
+    coordinate = parse_coordinate(placement)
+    if coordinate is not None:
+        return coordinate
     blocks = _blocks(editor, exclude)
     rects = [block.rect for block in blocks]
     mode = "auto"
-    placement = (place or "").strip()
     if ":" in placement:
         mode, _, reference = placement.partition(":")
         mode = mode.strip().lower()
         if mode not in ("right_of", "below"):
-            raise PatchError(
-                f"unknown place directive {placement!r} for a diagram; "
-                "use auto, right_of:<id>, or below:<id>"
-            )
+            raise PatchError(_DIAGRAM_PLACE_HELP.format(placement=placement))
         target = editor.require_active(reference.strip())
         owner = editor.by_id.get(str(target.get("frameId") or ""))
         anchor = measure_bounds(owner or target)
@@ -311,10 +322,7 @@ def find_free_spot(
         else:
             x, y = anchor[0], anchor[3] + FRAME_SEPARATION
     elif placement and placement.lower() != "auto":
-        raise PatchError(
-            f"unknown place directive {placement!r} for a diagram; "
-            "use auto, right_of:<id>, or below:<id>"
-        )
+        raise PatchError(_DIAGRAM_PLACE_HELP.format(placement=placement))
     elif rects:
         x, y = max(r[2] for r in rects) + FRAME_SEPARATION, min(r[1] for r in rects)
     else:

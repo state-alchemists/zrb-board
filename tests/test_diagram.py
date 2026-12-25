@@ -389,6 +389,26 @@ def test_diagrams_never_land_on_existing_frames():
             assert a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1], (a, b)
 
 
+def test_a_diagram_takes_an_absolute_corner():
+    """`place: "x,y"` is the frame's top-left — the same spot the `x` and `y` fields name."""
+    elements, _ = apply_patch(
+        [],
+        [
+            {
+                "op": "add_diagram",
+                "title": "Checkout",
+                "place": "352,1071",
+                "nodes": [{"id": "api", "text": "API"}],
+            }
+        ],
+    )
+    frame = next(e for e in elements if e["type"] == "frame")
+    assert (frame["x"], frame["y"]) == (352.0, 1071.0)
+    # The corner says where; the engine still decides how big.
+    assert frame["width"] > 0 and frame["height"] > 0
+    assert _box(frame)[0] <= 352.0 and _box(frame)[1] <= 1071.0
+
+
 def test_growing_a_frame_pushes_its_neighbours_and_redraws_their_arrows():
     base, _ = apply_patch(
         [],
@@ -518,6 +538,7 @@ def test_long_node_text_and_long_markdown_draw_a_warning():
         ({"op": "add_diagram", "title": "T", "nodes": [{"id": "a", "group": "g"}]}, "group"),
         ({"op": "add_diagram", "title": "T", "groups": [{"id": "g"}], "nodes": [{"id": "a"}]}, "no member nodes"),
         ({"op": "add_diagram", "title": "T", "place": "left_of:f1", "nodes": [{"id": "a"}]}, "place"),
+        ({"op": "add_diagram", "title": "T", "place": "next to the other one", "nodes": [{"id": "a"}]}, '"x,y"'),
     ],
 )
 def test_add_diagram_explains_a_bad_request(op, fragment):

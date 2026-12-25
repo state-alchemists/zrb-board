@@ -222,7 +222,7 @@ def BoardPatch(
          "height": 240, "frame": "..."}
       - {"op": "delete", "ids": ["n1", "e1"]}
       - {"op": "layout", "frame": "f1", "direction": "LR|TB"}
-      - {"op": "add_diagram", "title": "Auth flow", "direction": "LR|TB", "place": "auto|right_of:f1|below:f1",
+      - {"op": "add_diagram", "title": "Auth flow", "direction": "LR|TB", "place": "auto|right_of:f1|below:f1|x,y",
          "groups": [{"id": "g1", "title": "Storage"}],
          "nodes": [{"id": "api", "text": "API Gateway", "shape": "rectangle|ellipse|diamond|sticky|markdown",
                     "color": "blue", "group": "g1"}],
