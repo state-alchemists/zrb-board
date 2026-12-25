@@ -149,3 +149,24 @@ def test_patch_and_state_docs_point_at_the_authoring_skill():
 
     assert "`board-authoring` skill" in tools.BoardPatch.__doc__
     assert "`board-authoring` skill" in tools.BoardState.__doc__
+
+
+def test_tool_docs_stay_short_and_the_skill_holds_the_patch_rules():
+    """Tool descriptions go with every model request; the detail lives in the skill."""
+    from pathlib import Path
+
+    from board import tools
+
+    assert len(tools.BoardPatch.__doc__) < 1200
+    for name in ("BoardPatch", "BoardValidate", "BoardTransfer"):
+        assert "`board-authoring` skill" in getattr(tools, name).__doc__
+
+    skill = (
+        Path(tools.__file__).with_name("skills") / "board-authoring" / "SKILL.md"
+    ).read_text(encoding="utf-8")
+    for op in (
+        "rename", "add_frame", "add_node", "add_note", "add_markdown", "add_board",
+        "connect", "update", "delete", "layout", "add_diagram",
+    ):
+        assert f"`{op}`" in skill
+        assert op in tools.BoardPatch.__doc__
