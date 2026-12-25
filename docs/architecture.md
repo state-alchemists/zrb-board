@@ -94,8 +94,10 @@ Instead of asking an LLM to emit 40-field Excalidraw JSON or compute pixel coord
   Excalidraw bound text (`containerId` + `boundElements`) so text moves when dragged.
 - Arrows bind cleanly edge-to-edge (`startBinding` / `endBinding`) and recalculate when
   connected nodes move or lay out.
-- Relative placement (`right_of:<id>`, `below:<id>`, `inside:<frame_id>`, `auto`) and a
-  layered auto-layout (`layout`, `add_diagram`) prevent overlapping piles of boxes. When no
+- Relative placement (`right_of:<id>`, `below:<id>`, `inside:<frame_id>`, `auto`), an absolute
+  corner (`"x,y"` in `place`, or the `x`/`y` fields on `update`) and a
+  layered auto-layout (`layout`, `add_diagram`) prevent overlapping piles of boxes. A `place`
+  string that names no directive and no corner is refused rather than read as `auto`. When no
   free spot is within reach, the element is placed where it overlaps least and the patch
   result says so.
 - `BoardValidate` (`GET /api/boards/{name}/validate.md`) checks the geometry the agent

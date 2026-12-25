@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import re
 from typing import Any
 
 from board.scene.constants import (
@@ -21,6 +22,26 @@ from board.scene.geometry import (
     measure_bounds,
 )
 from board.scene.reroute import Point, arrow_points, label_anchor, reroute
+
+_COORDINATE = re.compile(r"^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$")
+
+_PLACE_HELP = (
+    "unknown place directive {placement!r}; use right_of:<id>, left_of:<id>, "
+    'below:<id>, above:<id>, inside:<frame_id>, "x,y", or auto'
+)
+
+
+def parse_coordinate(placement: str) -> tuple[float, float] | None:
+    """The corner a `place` string names when it holds a coordinate rather than a directive.
+
+    `place` took directives alone — `right_of:<id>`, `auto` — and anything else fell through
+    to `auto` without a word. A coordinate now reads as itself: `"352,1071"` is the top-left
+    corner, the same as passing `x` and `y`. An empty string still means auto.
+    """
+    match = _COORDINATE.match(placement.strip())
+    if match is None:
+        return None
+    return float(match.group(1)), float(match.group(2))
 
 
 class SceneEditor:
@@ -74,6 +95,9 @@ class SceneEditor:
             return float(x), float(y)
 
         placement = (place or "").strip()
+        coordinate = parse_coordinate(placement)
+        if coordinate is not None:
+            return coordinate
         if ":" in placement:
             direction, _, target_reference = placement.partition(":")
             direction = direction.strip().lower()
@@ -98,10 +122,7 @@ class SceneEditor:
                 center_x = target_center_x - width / 2.0
                 center_y = target_y1 - gap - height
             else:
-                raise PatchError(
-                    f"unknown place directive {placement!r}; use right_of:<id>, left_of:<id>, "
-                    "below:<id>, above:<id>, inside:<frame_id>, or auto"
-                )
+                raise PatchError(_PLACE_HELP.format(placement=placement))
             return self.nudge_to_free_spot(
                 center_x,
                 center_y,
@@ -110,6 +131,9 @@ class SceneEditor:
                 frame_id=frame_id,
                 step_y=height + 32.0,
             )
+
+        if placement and placement != "auto":
+            raise PatchError(_PLACE_HELP.format(placement=placement))
 
         if frame_id:
             frame = self.require_active(frame_id)

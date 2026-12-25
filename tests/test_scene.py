@@ -235,3 +235,51 @@ def test_update_keeps_content_height_when_text_and_width_are_unchanged():
         [{"op": "update", "id": "c1", "title": "Renamed", "height": 700, "markdown": "one", "width": 400}],
     )
     assert elements[0]["customData"]["contentHeight"] == 900
+
+
+def test_place_naming_a_coordinate_puts_the_card_there():
+    """`place: "x,y"` is a corner, not a directive — the same spot `x` and `y` name."""
+    elements, _ = scene.apply_patch(
+        [],
+        [
+            {"op": "add_markdown", "id": "c1", "title": "T", "markdown": "one"},
+            {"op": "update", "id": "c1", "place": "352,1071"},
+        ],
+    )
+    assert (elements[0]["x"], elements[0]["y"]) == (352.0, 1071.0)
+
+
+def test_place_naming_a_coordinate_survives_decimal_and_negative_values():
+    elements, _ = scene.apply_patch(
+        [],
+        [
+            {"op": "add_markdown", "id": "c1", "title": "T", "markdown": "one"},
+            {"op": "update", "id": "c1", "place": "-420.5 , 801.25"},
+        ],
+    )
+    assert (elements[0]["x"], elements[0]["y"]) == (-420.5, 801.25)
+
+
+def test_place_naming_nothing_raises_instead_of_falling_back_to_auto():
+    """A place string used to become `auto` in silence, which is how a coordinate got lost."""
+    with pytest.raises(PatchError) as failure:
+        scene.apply_patch(
+            [],
+            [
+                {"op": "add_markdown", "id": "c1", "title": "T", "markdown": "one"},
+                {"op": "update", "id": "c1", "place": "next to the other card"},
+            ],
+        )
+    assert "unknown place directive" in str(failure.value)
+
+
+def test_place_saying_auto_still_falls_through_to_the_packer():
+    elements, _ = scene.apply_patch(
+        [],
+        [
+            {"op": "add_markdown", "id": "c1", "title": "T", "markdown": "one"},
+            {"op": "add_markdown", "id": "c2", "title": "U", "markdown": "two", "place": "auto"},
+        ],
+    )
+    active = _by_id(elements)
+    assert active["c2"]["x"] > active["c1"]["x"]

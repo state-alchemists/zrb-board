@@ -207,7 +207,7 @@ def BoardPatch(
       - {"op": "add_frame", "id": "f1", "title": "Auth", "place": "auto"}
       - {"op": "add_node", "id": "n1", "shape": "rectangle|ellipse|diamond|sticky|text",
          "text": "API Gateway", "color": "blue|green|yellow|red|purple|orange|teal|gray",
-         "frame": "f1", "place": "right_of:n0|below:n0|left_of:n0|above:n0|inside:f1|auto"}
+         "frame": "f1", "place": "right_of:n0|below:n0|left_of:n0|above:n0|inside:f1|auto|x,y"}
       - {"op": "add_note", "target": "n1", "text": "Question or comment", "color": "yellow"}
       - {"op": "add_markdown", "id": "spec", "title": "API Latency",
          "markdown": "| Endpoint | P99 |\\n|---|---|\\n| /login | 45ms |",
@@ -218,7 +218,8 @@ def BoardPatch(
          (A tile naming another board; the reader clicks it to open that board)
       - {"op": "connect", "from": "n1", "to": "n2", "label": "JWT", "style": "solid|dashed|dotted"}
       - {"op": "update", "id": "n1", "text": "...", "markdown": "...", "title": "...",
-         "color": "...", "place": "...", "frame": "..."}
+         "color": "...", "place": "auto|right_of:n2|\\"x,y\\"", "x": 352, "y": 1071, "width": 400,
+         "height": 240, "frame": "..."}
       - {"op": "delete", "ids": ["n1", "e1"]}
       - {"op": "layout", "frame": "f1", "direction": "LR|TB"}
       - {"op": "add_diagram", "title": "Auth flow", "direction": "LR|TB", "place": "auto|right_of:f1|below:f1",
