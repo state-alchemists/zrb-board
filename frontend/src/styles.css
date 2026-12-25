@@ -985,25 +985,11 @@ body,
   width: 100%;
 }
 
-/* Reading measure: comfortable prose is ~60-80 characters a line, but the
-   dialog is ~1,064px wide (60ch is ~85 characters of ordinary prose, since
-   an average letter is narrower than the "0" that ch measures). Cap the text blocks only. The prose container
-   itself stays full width so tables, code blocks and Mermaid diagrams (which
-   boards use for wide comparison matrices) keep the whole dialog and scroll
-   inside the body when they overflow. */
-.md-reader-body .md-card-prose > p,
-.md-reader-body .md-card-prose > ul,
-.md-reader-body .md-card-prose > ol,
-.md-reader-body .md-card-prose > blockquote,
-.md-reader-body .md-card-prose > h1,
-.md-reader-body .md-card-prose > h2,
-.md-reader-body .md-card-prose > h3,
-.md-reader-body .md-card-prose > h4,
-.md-reader-body .md-card-prose > h5,
-.md-reader-body .md-card-prose > h6,
-.md-reader-body .md-card-prose > hr {
-  max-width: 60ch;
-}
+/* Prose fills the dialog.
+   Go's call on 2026-12-25: he wants text flowing across the room, not held to
+   a column. A 60ch cap put about 85 characters on a line in a 1,064px dialog
+   and read as a narrow ribbon; the prose blocks now take the same width as the
+   tables, code blocks and Mermaid diagrams beside them. */
 
 /* ---- Card dialog: Read and Edit are one room, so the editor gets the width
    the reader has. The card stays a tile; the dialog is where text is worked on. */
