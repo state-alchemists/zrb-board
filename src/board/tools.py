@@ -118,14 +118,13 @@ def _findings_summary(findings: list[dict[str, Any]] | None) -> str:
 
 
 def BoardState(purpose: str = "") -> str:
-    """Look at the board workspace: pending nudges and every canvas board with its frames.
+    """List waiting nudges and every canvas board with its frames.
 
-    Call this first whenever the user mentions the board — the board names it prints
-    are what BoardMap, BoardZoom, and BoardPatch take. Before drawing or restructuring a
-    board, activate the `board-authoring` skill.
+    Call this first whenever the user mentions the board: the names it prints are what the
+    other tools take. Before drawing or restructuring, activate the `board-authoring` skill.
 
     Args:
-      purpose: One short phrase saying what this call is for (ignored by the server).
+      purpose: Why this call (ignored).
     """
     inbox = [line for line in _request("GET", "/api/inbox")[1].splitlines() if line.strip()]
     boards = _json("GET", "/api/boards")["boards"]
@@ -145,45 +144,39 @@ def BoardState(purpose: str = "") -> str:
 
 
 def BoardMap(name: str, since_rev: str = "", purpose: str = "") -> str:
-    """Read a token-efficient zoomed-out map of a canvas board.
-
-    Returns frames, compact element summaries (id, type, short label, bounds), connections,
-    clustered freehand sketches, visual snapshot paths, and recent change deltas.
-    Pass `since_rev` from a previous read to see only what changed since then.
+    """Read a compact map of a board: frames, element summaries (id, type, label, bounds),
+    connections, sketches, snapshot paths, recent changes.
 
     Args:
       name: Board name as BoardState prints it.
-      since_rev: Optional previous revision to show incremental changes since that point.
-      purpose: One short phrase saying what this call is for.
+      since_rev: Optional earlier revision; shows only what changed since.
+      purpose: Why this call (ignored).
     """
     query = f"?since_rev={urllib.parse.quote(since_rev)}" if since_rev else ""
     return _request("GET", _board_path(name, f"/map.md{query}"))[1]
 
 
 def BoardZoom(name: str, target: str, purpose: str = "") -> str:
-    """Zoom into a frame, element id(s), or bounding region on a board for full details.
-
-    Returns untruncated text, exact geometry, colors, connected neighbors, arrows,
-    overlapping sketches, and local file paths for any pasted images or snapshots in view.
+    """Full detail for a frame, element id(s), or region: untruncated text, exact geometry,
+    neighbors, arrows, and image/snapshot file paths.
 
     Args:
       name: Board name.
-      target: A frame id (e.g. `f1`), an element id or comma-separated ids (`auth,redis`),
-        or a bounding box `x,y,w,h`.
-      purpose: One short phrase saying what this call is for.
+      target: Frame id, element id(s) (`auth,redis`), or a box `x,y,w,h`.
+      purpose: Why this call (ignored).
     """
     query = f"?target={urllib.parse.quote(target)}"
     return _request("GET", _board_path(name, f"/zoom.md{query}"))[1]
 
 
 def BoardCreate(name: str, title: str = "", purpose: str = "") -> str:
-    """Create a new empty canvas board. Fails with 409 if the name already exists.
+    """Create an empty canvas board. Fails with 409 if the name exists.
 
     Args:
-      name: Short URL-safe name (e.g. `auth-architecture`). Letters, digits, dots,
-        dashes, and underscores starting with a letter or digit.
+      name: URL-safe name (e.g. `auth-architecture`): letters, digits, `.`, `-`, `_`,
+        starting with a letter or digit.
       title: Optional human-friendly board title.
-      purpose: One short phrase saying what this call is for.
+      purpose: Why this call (ignored).
     """
     created = _json("POST", "/api/boards", {"name": name, "title": title})
     return (
@@ -198,60 +191,21 @@ def BoardPatch(
     rev: str = "",
     purpose: str = "",
 ) -> str:
-    """Apply incremental semantic edits to a canvas board without rewriting the whole scene.
+    """Apply incremental semantic edits to a board by id, without rewriting the scene.
 
-    Before drawing or restructuring a board, activate the `board-authoring` skill.
+    `ops` is a list of {"op": ...} dicts: rename, add_frame, add_node, add_note,
+    add_markdown, add_board, add_diagram, connect, update, delete, layout. Ids you assign
+    can be used by later ops in the same call. The reply ends with `validate:` lines
+    (FAIL = fix, WARN = judge) or `validate: clean`.
 
-    Supported operations in `ops`:
-      - {"op": "rename", "title": "What the board is about now"}
-      - {"op": "add_frame", "id": "f1", "title": "Auth", "place": "auto"}
-      - {"op": "add_node", "id": "n1", "shape": "rectangle|ellipse|diamond|sticky|text",
-         "text": "API Gateway", "color": "blue|green|yellow|red|purple|orange|teal|gray",
-         "frame": "f1", "place": "right_of:n0|below:n0|left_of:n0|above:n0|inside:f1|auto|x,y"}
-      - {"op": "add_note", "target": "n1", "text": "Question or comment", "color": "yellow"}
-      - {"op": "add_markdown", "id": "spec", "title": "API Latency",
-         "markdown": "| Endpoint | P99 |\\n|---|---|\\n| /login | 45ms |",
-         "frame": "f1", "place": "right_of:n1|below:n1|auto", "color": "white|blue|yellow|..."}
-         (Renders rich GFM tables, interactive checklists, code blocks, and ```mermaid diagrams)
-      - {"op": "add_board", "id": "b1", "board": "0004-goodbye-umg",
-         "title": "Goodbye UMG", "frame": "f1", "place": "right_of:n1|auto", "color": "teal"}
-         (A tile naming another board; the reader clicks it to open that board)
-      - {"op": "connect", "from": "n1", "to": "n2", "label": "JWT", "style": "solid|dashed|dotted"}
-      - {"op": "update", "id": "n1", "text": "...", "markdown": "...", "title": "...",
-         "color": "...", "place": "auto|right_of:n2|\\"x,y\\"", "x": 352, "y": 1071, "width": 400,
-         "height": 240, "frame": "..."}
-      - {"op": "delete", "ids": ["n1", "e1"]}
-      - {"op": "layout", "frame": "f1", "direction": "LR|TB"}
-      - {"op": "add_diagram", "title": "Auth flow", "direction": "LR|TB", "place": "auto|right_of:f1|below:f1|x,y",
-         "groups": [{"id": "g1", "title": "Storage"}],
-         "nodes": [{"id": "api", "text": "API Gateway", "shape": "rectangle|ellipse|diamond|sticky|markdown",
-                    "color": "blue", "group": "g1"}],
-         "edges": [{"from": "api", "to": "db", "label": "SQL", "style": "solid|dashed|dotted"}]}
-         (Describe the graph, never the coordinates: the server layers it, spaces labels clear of
-         nodes, routes loops round the side, sizes the frame and pushes neighbours aside. Give
-         "frame": "f1" instead of "title" to draw into an existing frame. Keep node text short;
-         put detail in a separate card.)
-
-    You can assign readable short `id`s inside `add_node` / `add_frame` / `add_markdown` and
-    immediately reference them in `connect` or `place` within the same `ops` list. Use
-    `add_markdown` for tables, specs, checklists, code snippets, or Mermaid diagrams, and
-    `add_diagram` for box-and-arrow diagrams of three or more nodes (`add_node` + `connect` for one-offs). Use `add_board` when a
-    board is a level of another board: the tile shows the target's title and size, and
-    clicking it opens that board. `update` retargets one with `"board": "<name>"`.
-
-    The reply ends with `validate:` lines: the geometry problems (FAIL / WARN) that involve
-    what this call created or changed, or `validate: clean`. Fix FAIL lines before moving on;
-    BoardValidate gives the whole board's picture.
-
-    `rename` changes the board's own title rather than an element, so it is the one
-    operation that names no id. Send it at most once per call; a rename and element
-    edits in one call land in one revision.
+    Before drawing or restructuring, activate the `board-authoring` skill: it has every
+    op's fields, placement and layout rules.
 
     Args:
       name: Board name.
       ops: Non-empty list of patch operation dicts.
-      rev: Optional revision check; leave empty to patch atomically onto latest state.
-      purpose: One short phrase saying what this call is for.
+      rev: Optional revision check; empty patches onto the latest state.
+      purpose: Why this call (ignored).
     """
     if isinstance(ops, str):
         try:
@@ -280,20 +234,15 @@ def BoardPatch(
 
 
 def BoardValidate(name: str, scope: str = "", purpose: str = "") -> str:
-    """Check a board's geometry, the way a person would by looking at it.
+    """List a board's geometry problems (FAIL = broken, WARN = reads badly) with element ids.
 
-    You cannot see the rendered board, so patches can succeed while leaving overlapping
-    elements, arrow labels on cards, arrows through unrelated cards, text taller than its
-    card, or text too small to read at fit-to-screen. This lists them: FAIL (broken, fix
-    it) and WARN (reads badly), with element ids. BoardPatch already summarises the
-    findings that involve what it just touched; call this for the whole picture before
-    you call a board done.
+    You cannot see the board; call this for the whole picture before calling it done.
+    BoardPatch already reports what it touched. See the `board-authoring` skill.
 
     Args:
       name: Board name.
-      scope: Optional frame id, element id, or comma-separated ids to check only what
-        involves them (a frame covers everything inside it); empty checks the whole board.
-      purpose: One short phrase saying what this call is for.
+      scope: Optional frame or element id(s), comma-separated; empty checks the whole board.
+      purpose: Why this call (ignored).
     """
     query = f"?scope={urllib.parse.quote(scope)}" if scope else ""
     return _request("GET", _board_path(name, f"/validate.md{query}"))[1]
@@ -307,23 +256,18 @@ def BoardTransfer(
     place: str = "auto",
     purpose: str = "",
 ) -> str:
-    """Copy or move elements from one board to another, keeping their layout and links.
+    """Copy or move elements between boards, keeping layout and links. Never edit scene files.
 
-    Use this to split a big board into several or to gather cards onto one board; never
-    rewrite the scene files by hand. A frame id takes all of its children, bound text and
-    arrow labels travel with their shapes, and an arrow travels only when both of its ends
-    do (an arrow with one end left behind is dropped and reported). Pasted images keep
-    their stored file. Ids already taken on the target are replaced with fresh ones and the
-    mapping is returned. `move` deletes from the source only after the target is written.
+    A frame id takes its children; an arrow travels only when both ends do. Taken ids are
+    renamed and the mapping returned. See the `board-authoring` skill.
 
     Args:
       source: Board to take elements from.
-      target: Board to put them on (it must already exist; see BoardCreate).
+      target: Existing board to put them on (see BoardCreate).
       ids: Element or frame ids, as a list or one comma-separated string.
-      mode: `copy` leaves the source alone; `move` removes the elements from it.
-      place: Where the group lands on the target: `auto` (free space right of its content),
-        `x,y` (top-left, scene coordinates), `right_of:<id>`, or `below:<id>`.
-      purpose: One short phrase saying what this call is for.
+      mode: `copy` keeps the source; `move` removes the elements from it.
+      place: Landing spot: `auto`, `x,y`, `right_of:<id>`, or `below:<id>`.
+      purpose: Why this call (ignored).
     """
     res = _json(
         "POST",
@@ -362,15 +306,13 @@ def BoardTransfer(
 
 
 def BoardSnapshot(name: str, target: str = "", purpose: str = "") -> str:
-    """List local PNG file paths for composited board snapshots and pasted images.
-
-    Use this when the map mentions pasted images or freehand sketches and you want the
-    exact local file paths to inspect visually with your image/file reader.
+    """List local PNG paths of board snapshots and pasted images, to inspect with an image
+    reader when the map mentions images or sketches.
 
     Args:
       name: Board name.
-      target: Optional element or frame id to filter snapshots/images.
-      purpose: One short phrase saying what this call is for.
+      target: Optional element or frame id to filter by.
+      purpose: Why this call (ignored).
     """
     query = f"?target={urllib.parse.quote(target)}" if target else ""
     data = _json("GET", _board_path(name, f"/visuals{query}"))
@@ -398,9 +340,9 @@ def BoardRetireMarks(upto: str = "", id: str = "", purpose: str = "") -> str:
     """Retire inbox nudge marks once you have answered them on the board.
 
     Args:
-      upto: Timestamp watermark from BoardState; retires every mark at or before it.
-      id: Single mark id from a nudge prompt (preferred when answering one mark).
-      purpose: One short phrase saying what this call is for.
+      upto: Watermark from BoardState; retires every mark at or before it.
+      id: One mark id from a nudge prompt (preferred for a single mark).
+      purpose: Why this call (ignored).
     """
     retired = _json("POST", "/api/inbox/retire", {"upto": upto, "id": id})["retired"]
     if not retired:
