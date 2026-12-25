@@ -109,9 +109,12 @@ zrb board version       # zrb-board --version
 zrb board help          # zrb-board --help
 ```
 
-Each task hands back the line its command prints, so the two spellings say the same thing.
-`zrb-board` itself is unchanged, and still works without zrb installed. The zrb side needs
-zrb 4.21.0 or newer, the first release with `zrb.plugin`; the `zrb` extra declares that floor
+Each task hands back the line its command prints, so the two spellings say the same thing:
+both call the commands in `src/board/commands.py`, and the console script reaches them through
+`src/board/__main__.py`. `board.tasks` imports those commands when one runs, never when the
+plugin loads, so `zrb --help` never loads FastAPI or uvicorn. `zrb-board` itself is unchanged,
+and still works without zrb installed. The zrb side needs zrb 4.21.0 or newer, the first
+release with `zrb.plugin`; the `zrb` extra declares that floor
 (`pip install zrb-board[zrb]`).
 
 ## Working on the canvas

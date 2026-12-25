@@ -149,7 +149,10 @@ self-contained with zero Node.js or network dependencies.
 
 The server is one package, split by responsibility:
 
-- `app.py` — HTTP routes, request models, and the CLI.
+- `app.py` — the FastAPI app: HTTP routes, request models, and payloads.
+- `commands.py` — what each `zrb-board` command does, returning the line it says, or raising
+  `CommandError` when it cannot do its job. `__main__.py` is the console script: argv, printing,
+  and the exit code; `tasks.py` is the same commands as `zrb board` tasks, imported lazily.
 - `store.py` — board files, externalized assets, snapshots, events, inbox, and live streams.
 - `transfer.py` — plans a copy or move of elements between boards (selection, fresh ids, placement); `Store.transfer` writes it.
 - `scene/` — Excalidraw scene construction and semantic patches:

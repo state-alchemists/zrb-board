@@ -1,23 +1,24 @@
 """The `zrb-board` commands as zrb tasks: `zrb board serve`, `zrb board status`, and the rest.
 
-`board.app` owns the work and the wording. Each action here hands back the string its
+`board.commands` owns the work and the wording. Each action here hands back the string its
 command prints, so zrb's runner does the printing and a failing command raises instead of
 ending the process. `board.zrb_init` imports this module, so the tasks exist as soon as the
-plugin loads; nothing in the server imports it, so `board.app` runs without zrb installed.
+plugin loads — but `board.commands` is imported when a command runs, never when the plugin
+loads, so `zrb --help` stays clear of FastAPI and uvicorn.
 """
 
 from zrb import AnyContext, Group, cli, make_task
 
 
-def _board_app():
-    """`board.app`, imported when a command runs rather than when the plugin loads.
+def _commands():
+    """`board.commands`, imported when a command runs rather than when the plugin loads.
 
-    It pulls in FastAPI and uvicorn, which no other `zrb` command needs, and the plugin's
-    init module is loaded by every one of them.
+    It reaches `board.app` for the server, and with it FastAPI and uvicorn — which no other
+    `zrb` command needs, while `board.zrb_init` is loaded by every one of them.
     """
-    from board import app
+    from board import commands
 
-    return app
+    return commands
 
 
 board_group = cli.add_group(
@@ -37,7 +38,7 @@ board_group = cli.add_group(
 )
 def serve_board(_: AnyContext) -> None:
     """Serve in the foreground until interrupted, so it has nothing to say back."""
-    _board_app().serve()
+    _commands().serve()
 
 
 @make_task(
@@ -49,7 +50,7 @@ def serve_board(_: AnyContext) -> None:
 )
 def background_board(_: AnyContext) -> str:
     """Start the detached server, or say why there is nothing to start."""
-    return _board_app().background()
+    return _commands().background()
 
 
 @make_task(
@@ -61,7 +62,7 @@ def background_board(_: AnyContext) -> str:
 )
 def stop_board(_: AnyContext) -> str:
     """Stop the pid in the board's pid file, after checking it is still the board."""
-    return _board_app().stop()
+    return _commands().stop()
 
 
 @make_task(
@@ -73,7 +74,7 @@ def stop_board(_: AnyContext) -> str:
 )
 def status_board(_: AnyContext) -> str:
     """Ask the pid file and the board's own URL."""
-    return _board_app().status()
+    return _commands().status()
 
 
 @make_task(
@@ -85,7 +86,7 @@ def status_board(_: AnyContext) -> str:
 )
 def mcp_board(_: AnyContext) -> None:
     """Run the MCP server until the client hangs up; raises when `mcp` is missing."""
-    _board_app().serve_mcp()
+    _commands().serve_mcp()
 
 
 @make_task(
@@ -97,7 +98,7 @@ def mcp_board(_: AnyContext) -> None:
 )
 def version_board(_: AnyContext) -> str:
     """The version of the installed `zrb-board`."""
-    return _board_app().installed_version()
+    return _commands().version()
 
 
 @make_task(
@@ -109,4 +110,4 @@ def version_board(_: AnyContext) -> str:
 )
 def help_board(_: AnyContext) -> str:
     """The same usage text `zrb-board --help` prints."""
-    return _board_app().USAGE
+    return _commands().USAGE

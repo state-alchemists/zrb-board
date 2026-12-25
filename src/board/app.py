@@ -1,4 +1,8 @@
-"""HTTP surface for the Excalidraw-backed collaborative whiteboard."""
+"""HTTP surface for the Excalidraw-backed collaborative whiteboard.
+
+The command line is `board.__main__` over `board.commands`; this module is the app they
+serve, and nothing here reads argv or prints.
+"""
 
 from __future__ import annotations
 
@@ -7,20 +11,17 @@ import base64
 from contextlib import asynccontextmanager
 import json
 import queue
-import sys
-import time
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as package_version
 from pathlib import Path
 from typing import Any
 
-import uvicorn
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from board import config, daemon, digest, nudge, scene
+from board import config, digest, nudge, scene
 from board.scene import PatchError, validate
 from board.store import (
     AssetNotFound,
@@ -583,149 +584,6 @@ def _register_routes(app: FastAPI, store: Store) -> None:
             ) from None
 
 
-USAGE = """\
-zrb-board — an Excalidraw-backed collaborative whiteboard for a human and a coding agent
-
-    zrb-board              serve on board.config's host and port
-    zrb-board -d           serve in the background, with a pid file and a log
-    zrb-board stop         stop the background server
-    zrb-board status       whether it is running, and whether it answers
-    zrb-board mcp          serve the board's tools over MCP on stdin/stdout
-    zrb-board --version    print the installed version
-"""
-
-
 def _board_url() -> str:
+    """The URL the board answers its own API on, as a client reaches it."""
     return f"{config.url()}/api/boards"
-
-
-def serve() -> None:
-    """Serve the board in the foreground, on board.config's host and port, until interrupted."""
-    uvicorn.run(
-        create_app(),
-        host=config.host(),
-        port=config.port(),
-        timeout_graceful_shutdown=2,
-    )
-
-
-def background() -> str:
-    """Start the board detached, and say where it serves and where its log went."""
-    home = config.home()
-    home.mkdir(parents=True, exist_ok=True)
-    url = _board_url()
-    with daemon.only_one(daemon.lock_path(home)) as alone:
-        if not alone:
-            for _ in range(50):
-                if daemon.answering(url):
-                    return f"Another `zrb-board -d` started it: serving at {url}."
-                time.sleep(0.1)
-            return "Another `zrb-board -d` is starting the board: nothing started."
-        if daemon.answering(url):
-            return f"Already serving at {url}: nothing started."
-        recorded = daemon.read_pid(daemon.pid_path(home))
-        if recorded is not None and daemon.running(recorded):
-            recorded_id = daemon.read_identity(daemon.pid_path(home))
-            if recorded_id and recorded_id == daemon.started_at(recorded):
-                return (
-                    f"pid {recorded} is recorded as the board and is still running, though "
-                    f"nothing answers at {url} yet: `zrb-board status` will say more."
-                )
-            daemon.pid_path(home).unlink(missing_ok=True)
-        log = daemon.log_path(home)
-        pid = daemon.detach([sys.executable, "-m", "board.app"], log)
-        daemon.write_pid(daemon.pid_path(home), pid)
-        for _ in range(50):
-            if daemon.answering(url):
-                return f"Serving in the background as pid {pid}: {url}\nLog: {log}"
-            if not daemon.running(pid):
-                break
-            time.sleep(0.1)
-    return f"Started pid {pid}, but nothing answers at {url} yet. Log: {log}"
-
-
-def stop() -> str:
-    """Stop the background server, and say what happened."""
-    home = config.home()
-    with daemon.only_one(daemon.lock_path(home)) as alone:
-        if not alone:
-            return "A board is being started or stopped right now: try again in a moment."
-        return daemon.stop(daemon.pid_path(home))
-
-
-def status() -> str:
-    """Whether the board is running, and whether it answers."""
-    return daemon.describe(daemon.pid_path(config.home()), _board_url())
-
-
-MCP_INSTALL_HINT = (
-    "zrb-board: the MCP server needs the `mcp` package:\n"
-    '  pip install "zrb-board[mcp]"'
-)
-
-
-class MissingMcp(ImportError):
-    """`board.mcp_server` could not be imported, so there is no MCP server to run."""
-
-
-def serve_mcp() -> None:
-    """Serve the board's tools over MCP on stdin/stdout, until the client goes away."""
-    try:
-        from board.mcp_server import build
-    except ImportError as failure:
-        # The cause rides along: a `mcp` that is not the SDK earlier on sys.path fails the
-        # import too, and the plain hint would send that person to install what they have.
-        raise MissingMcp(
-            f"{MCP_INSTALL_HINT}\n  (the import said: {failure})"
-        ) from failure
-    build().run(transport="stdio")
-
-
-def _init_path_is_gone_message() -> str:
-    """What to tell a profile still calling the retired command."""
-    # The variable carries the prefix zrb runs under: a white-labeled zrb reads
-    # `<its prefix>_INIT_MODULES`, and `ZRB_INIT_MODULES` would never be read.
-    variable = f"{config.prefix()}_INIT_MODULES"
-    return (
-        "zrb-board: `init-path` is gone. Load this package as an init module instead:\n"
-        f'  export {variable}="${{{variable}:+${variable},}}board.zrb_init"'
-    )
-
-
-def main() -> None:
-    """Run the `zrb-board` command line, printing whatever the command returned."""
-    args = sys.argv[1:]
-    if args == ["init-path"]:
-        print(_init_path_is_gone_message(), file=sys.stderr)
-        raise SystemExit(2)
-    if args in (["-V"], ["--version"]):
-        print(installed_version())
-        return
-    if args in (["-h"], ["--help"]):
-        print(USAGE)
-        return
-    if args == ["mcp"]:
-        try:
-            serve_mcp()
-        except MissingMcp as missing:
-            print(missing, file=sys.stderr)
-            raise SystemExit(2) from None
-        return
-    if args in (["-d"], ["--background"]):
-        print(background())
-        return
-    if args == ["stop"]:
-        print(stop())
-        return
-    if args == ["status"]:
-        print(status())
-        return
-    if args:
-        print(f"zrb-board: unknown argument {args[0]!r}", file=sys.stderr)
-        print("Run `zrb-board --help` for what it takes.", file=sys.stderr)
-        raise SystemExit(2)
-    serve()
-
-
-if __name__ == "__main__":
-    main()
