@@ -94,8 +94,12 @@ Instead of asking an LLM to emit 40-field Excalidraw JSON or compute pixel coord
   Excalidraw bound text (`containerId` + `boundElements`) so text moves when dragged.
 - Arrows bind cleanly edge-to-edge (`startBinding` / `endBinding`) and recalculate when
   connected nodes move or lay out.
-- Relative placement (`right_of:<id>`, `below:<id>`, `inside:<frame_id>`, `auto`) and a
-  layered auto-layout (`layout`, `add_diagram`) prevent overlapping piles of boxes. When no
+- Relative placement (`right_of:<id>`, `below:<id>`, `inside:<frame_id>`, `auto`), an absolute
+  corner (`"x,y"` in `place`, or the `x`/`y` fields on `update`) and a
+  layered auto-layout (`layout`, `add_diagram`) prevent overlapping piles of boxes. A `place`
+  string that names no directive and no corner is refused rather than read as `auto`, and a
+  corner whose number is too large to hold as a finite float is refused too — an `inf` reaches
+  the saved scene, which the response encoder then rejects. When no
   free spot is within reach, the element is placed where it overlaps least and the patch
   result says so.
 - `BoardValidate` (`GET /api/boards/{name}/validate.md`) checks the geometry the agent
@@ -104,7 +108,11 @@ Instead of asking an LLM to emit 40-field Excalidraw JSON or compute pixel coord
   spills out of its shape, and text unreadably small at fit-to-screen (WARN). Every patch
   reply carries the findings that involve the elements it created or changed. A Markdown
   card's content is never checked for fit: the card scrolls and Read opens it whole.
-- `add_diagram` takes a graph (nodes, labelled edges, optional groups) and never coordinates.
+- `add_diagram` takes a graph (nodes, labelled edges, optional groups) and never a coordinate for
+  any of its nodes — the engine decides their places. The diagram's *frame* may be anchored
+  instead: `x` and `y`, or the same corner written as `"x,y"` in `place`, says where its top-left
+  goes while the engine still sizes it. Every other `place` value is relative (`auto`,
+  `right_of:<id>`, `below:<id>`), and one that names nothing is refused.
   `scene/graph_layout.py` is a deterministic pure-Python layered engine: DFS cycle breaking
   (back edges are reversed for layering but drawn in their real direction), longest-path
   layering, dummy slots for long edges, barycenter crossing reduction that keeps groups
