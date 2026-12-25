@@ -94,6 +94,24 @@ zrb-board status    # running status and health check
 zrb-board stop      # stops that pid cleanly
 ```
 
+## Run it through zrb
+
+`board.zrb_init` (see [The agent's tools](#the-agents-tools)) also registers these commands
+as zrb tasks, so one `zrb` reaches the board without the console script on `PATH`:
+
+```bash
+zrb board serve         # zrb-board
+zrb board background    # zrb-board -d
+zrb board stop          # zrb-board stop
+zrb board status        # zrb-board status
+zrb board mcp           # zrb-board mcp
+zrb board version       # zrb-board --version
+zrb board help          # zrb-board --help
+```
+
+Each task hands back the line its command prints, so the two spellings say the same thing.
+`zrb-board` itself is unchanged, and still works without zrb installed.
+
 ## Working on the canvas
 
 - **Infinite canvas:** pan, zoom in/out, group areas into **Frames** (`F`), draw rectangles,

@@ -2,6 +2,8 @@
 
 The one that mattered: an argument it did not know started a server anyway, so
 `zrb-board --version` served the board and never said which version it was.
+
+The same words are zrb tasks now, and the two spellings have to say one thing.
 """
 
 import sys
@@ -9,6 +11,14 @@ import sys
 import pytest
 
 from board import app as app_module
+
+# A zrb task's name, and what the console script spells it as.
+SPELLINGS = {
+    "version": "--version",
+    "help": "--help",
+    "stop": "stop",
+    "status": "status",
+}
 
 
 @pytest.fixture
@@ -24,6 +34,12 @@ def served(monkeypatch):
 def _run(monkeypatch, *argv):
     monkeypatch.setattr(sys, "argv", ["zrb-board", *argv])
     return app_module.main()
+
+
+def _printed(monkeypatch, capsys, *argv):
+    """What `zrb-board <argv>` writes to stdout, without the newline `print` adds."""
+    _run(monkeypatch, *argv)
+    return capsys.readouterr().out.rstrip("\n")
 
 
 def test_should_print_the_installed_version_and_start_nothing(
@@ -89,3 +105,32 @@ def test_should_explain_itself_when_asked(monkeypatch, capsys, served):
     assert "--version" in printed and "mcp" in printed
     assert "init-path" not in printed
     assert served == []
+
+
+def test_the_commands_are_zrb_tasks_saying_what_the_console_script_says(
+    monkeypatch, capsys, served, tmp_path
+):
+    """`zrb board status` runs the same function, so both spellings say it once."""
+    pytest.importorskip("zrb")
+    from zrb import cli
+
+    import board.tasks  # noqa: F401  -- registers the `board` group
+
+    monkeypatch.setattr(app_module.config, "home", lambda: tmp_path)
+    monkeypatch.setattr(app_module.daemon, "answering", lambda url, timeout=1.0: False)
+    group = cli.get_group_by_alias("board")
+    assert group is not None
+    assert set(group.subtasks) == {
+        "serve",
+        "background",
+        "stop",
+        "status",
+        "mcp",
+        "version",
+        "help",
+    }
+    for word, spelling in SPELLINGS.items():
+        task = group.get_task_by_alias(word)
+        printed = _printed(monkeypatch, capsys, spelling)
+        assert printed, word
+        assert task.action(None).rstrip("\n") == printed, word

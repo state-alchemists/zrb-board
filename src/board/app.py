@@ -599,7 +599,18 @@ def _board_url() -> str:
     return f"{config.url()}/api/boards"
 
 
-def background() -> None:
+def serve() -> None:
+    """Serve the board in the foreground, on board.config's host and port, until interrupted."""
+    uvicorn.run(
+        create_app(),
+        host=config.host(),
+        port=config.port(),
+        timeout_graceful_shutdown=2,
+    )
+
+
+def background() -> str:
+    """Start the board detached, and say where it serves and where its log went."""
     home = config.home()
     home.mkdir(parents=True, exist_ok=True)
     url = _board_url()
@@ -607,36 +618,44 @@ def background() -> None:
         if not alone:
             for _ in range(50):
                 if daemon.answering(url):
-                    print(f"Another `zrb-board -d` started it: serving at {url}.")
-                    return
+                    return f"Another `zrb-board -d` started it: serving at {url}."
                 time.sleep(0.1)
-            print("Another `zrb-board -d` is starting the board: nothing started.")
-            return
+            return "Another `zrb-board -d` is starting the board: nothing started."
         if daemon.answering(url):
-            print(f"Already serving at {url}: nothing started.")
-            return
+            return f"Already serving at {url}: nothing started."
         recorded = daemon.read_pid(daemon.pid_path(home))
         if recorded is not None and daemon.running(recorded):
             recorded_id = daemon.read_identity(daemon.pid_path(home))
             if recorded_id and recorded_id == daemon.started_at(recorded):
-                print(
+                return (
                     f"pid {recorded} is recorded as the board and is still running, though "
                     f"nothing answers at {url} yet: `zrb-board status` will say more."
                 )
-                return
             daemon.pid_path(home).unlink(missing_ok=True)
         log = daemon.log_path(home)
         pid = daemon.detach([sys.executable, "-m", "board.app"], log)
         daemon.write_pid(daemon.pid_path(home), pid)
         for _ in range(50):
             if daemon.answering(url):
-                print(f"Serving in the background as pid {pid}: {url}")
-                print(f"Log: {log}")
-                return
+                return f"Serving in the background as pid {pid}: {url}\nLog: {log}"
             if not daemon.running(pid):
                 break
             time.sleep(0.1)
-    print(f"Started pid {pid}, but nothing answers at {url} yet. Log: {log}")
+    return f"Started pid {pid}, but nothing answers at {url} yet. Log: {log}"
+
+
+def stop() -> str:
+    """Stop the background server, and say what happened."""
+    home = config.home()
+    with daemon.only_one(daemon.lock_path(home)) as alone:
+        if not alone:
+            return "A board is being started or stopped right now: try again in a moment."
+        return daemon.stop(daemon.pid_path(home))
+
+
+def status() -> str:
+    """Whether the board is running, and whether it answers."""
+    return daemon.describe(daemon.pid_path(config.home()), _board_url())
 
 
 MCP_INSTALL_HINT = (
@@ -645,28 +664,39 @@ MCP_INSTALL_HINT = (
 )
 
 
+class MissingMcp(ImportError):
+    """`board.mcp_server` could not be imported, so there is no MCP server to run."""
+
+
 def serve_mcp() -> None:
+    """Serve the board's tools over MCP on stdin/stdout, until the client goes away."""
     try:
         from board.mcp_server import build
     except ImportError as failure:
         # The cause rides along: a `mcp` that is not the SDK earlier on sys.path fails the
         # import too, and the plain hint would send that person to install what they have.
-        print(f"{MCP_INSTALL_HINT}\n  (the import said: {failure})", file=sys.stderr)
-        raise SystemExit(2) from None
+        raise MissingMcp(
+            f"{MCP_INSTALL_HINT}\n  (the import said: {failure})"
+        ) from failure
     build().run(transport="stdio")
 
 
+def _init_path_is_gone_message() -> str:
+    """What to tell a profile still calling the retired command."""
+    # The variable carries the prefix zrb runs under: a white-labeled zrb reads
+    # `<its prefix>_INIT_MODULES`, and `ZRB_INIT_MODULES` would never be read.
+    variable = f"{config.prefix()}_INIT_MODULES"
+    return (
+        "zrb-board: `init-path` is gone. Load this package as an init module instead:\n"
+        f'  export {variable}="${{{variable}:+${variable},}}board.zrb_init"'
+    )
+
+
 def main() -> None:
+    """Run the `zrb-board` command line, printing whatever the command returned."""
     args = sys.argv[1:]
     if args == ["init-path"]:
-        # The variable carries the prefix zrb runs under: a white-labeled zrb reads
-        # `<its prefix>_INIT_MODULES`, and `ZRB_INIT_MODULES` would never be read.
-        variable = f"{config.prefix()}_INIT_MODULES"
-        print(
-            "zrb-board: `init-path` is gone. Load this package as an init module instead:\n"
-            f'  export {variable}="${{{variable}:+${variable},}}board.zrb_init"',
-            file=sys.stderr,
-        )
+        print(_init_path_is_gone_message(), file=sys.stderr)
         raise SystemExit(2)
     if args in (["-V"], ["--version"]):
         print(installed_version())
@@ -675,32 +705,26 @@ def main() -> None:
         print(USAGE)
         return
     if args == ["mcp"]:
-        serve_mcp()
+        try:
+            serve_mcp()
+        except MissingMcp as missing:
+            print(missing, file=sys.stderr)
+            raise SystemExit(2) from None
         return
     if args in (["-d"], ["--background"]):
-        background()
+        print(background())
         return
     if args == ["stop"]:
-        home = config.home()
-        with daemon.only_one(daemon.lock_path(home)) as alone:
-            if not alone:
-                print("A board is being started or stopped right now: try again in a moment.")
-                return
-            print(daemon.stop(daemon.pid_path(home)))
+        print(stop())
         return
     if args == ["status"]:
-        print(daemon.describe(daemon.pid_path(config.home()), _board_url()))
+        print(status())
         return
     if args:
         print(f"zrb-board: unknown argument {args[0]!r}", file=sys.stderr)
         print("Run `zrb-board --help` for what it takes.", file=sys.stderr)
         raise SystemExit(2)
-    uvicorn.run(
-        create_app(),
-        host=config.host(),
-        port=config.port(),
-        timeout_graceful_shutdown=2,
-    )
+    serve()
 
 
 if __name__ == "__main__":
