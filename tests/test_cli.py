@@ -84,7 +84,7 @@ def test_should_name_the_variable_zrb_reads_under_its_own_prefix(
         _run(monkeypatch, "init-path")
     printed = capsys.readouterr()
     assert refused.value.code == 2
-    assert 'export ACME_INIT_MODULES="${ACME_INIT_MODULES:+$ACME_INIT_MODULES,}board.zrb_init"' in printed.err
+    assert 'export ACME_INIT_MODULES="${ACME_INIT_MODULES:+$ACME_INIT_MODULES,}board"' in printed.err
     assert "ZRB_INIT_MODULES" not in printed.err
     assert served == []
 

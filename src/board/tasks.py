@@ -2,7 +2,7 @@
 
 `board.commands` owns the work and the wording. Each action here hands back the string its
 command prints, so zrb's runner does the printing and a failing command raises instead of
-ending the process. `board.zrb_init` imports this module, so the tasks exist as soon as the
+ending the process. `board.zrb_side` imports this module, so the tasks exist as soon as the
 plugin loads — but `board.commands` is imported when a command runs, never when the plugin
 loads, so `zrb --help` stays clear of FastAPI and uvicorn.
 """
@@ -14,7 +14,7 @@ def _commands():
     """`board.commands`, imported when a command runs rather than when the plugin loads.
 
     It reaches `board.app` for the server, and with it FastAPI and uvicorn — which no other
-    `zrb` command needs, while `board.zrb_init` is loaded by every one of them.
+    `zrb` command needs, while `board.zrb_side` is loaded by every one of them.
     """
     from board import commands
 

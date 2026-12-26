@@ -96,7 +96,7 @@ zrb-board stop      # stops that pid cleanly
 
 ## Run it through zrb
 
-`board.zrb_init` (see [The agent's tools](#the-agents-tools)) also registers these commands
+`board` (see [The agent's tools](#the-agents-tools)) also registers these commands
 as zrb tasks, so one `zrb` reaches the board without the console script on `PATH`:
 
 ```bash
@@ -148,15 +148,15 @@ Install it into the environment zrb runs from, then name the module there:
 pipx inject --include-apps zrb zrb-board   # if zrb came from pipx
 # pip install zrb-board                    # if zrb came from pip, in that same venv
 
-export ZRB_INIT_MODULES="${ZRB_INIT_MODULES:+$ZRB_INIT_MODULES,}board.zrb_init"
+export ZRB_INIT_MODULES="${ZRB_INIT_MODULES:+$ZRB_INIT_MODULES,}board"
 ```
 
 `--include-apps` is what links the `zrb-board` command beside `zrb` — the canvas server, and
 `zrb-board mcp`; plain `pipx inject` installs the package and links no command. A
 white-labeled zrb reads `<its prefix>_INIT_MODULES` (`_ZRB_ENV_PREFIX` names it), so replace
 `ZRB` above when it is set. A `pipx install zrb-board` on its own is not enough for the zrb
-side either: zrb imports `board.zrb_init`, and its environment cannot see a package installed
-into another. If a profile line still exports `ZRB_INIT_SCRIPTS=...board/zrb_init.py`, remove
+side either: zrb imports `board`, and its environment cannot see a package installed
+into another. If a profile line still exports `ZRB_INIT_SCRIPTS=...board/zrb_side.py`, remove
 it first: with both, the module loads twice and the nine tools register twice.
 
 `zrb-board init-path` is gone: the profile names the module, and nothing loads the file by
@@ -222,7 +222,7 @@ The server needs the `mcp` package: `pip install "zrb-board[mcp]"`. Without it, 
 says so on stderr and exits 2.
 
 A zrb user must not add this to `mcp-config.json`: zrb already has `BoardState` and the other
-eight through `board.zrb_init`, so they would appear twice — once native, once over MCP — and
+eight through `board`, so they would appear twice — once native, once over MCP — and
 the agent would pick between two identical tool names.
 
 ## API

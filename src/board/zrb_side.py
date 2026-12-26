@@ -1,7 +1,7 @@
 """The board's zrb side: registers nine spatial whiteboard tools, the nudge trigger, the
 board-authoring skill, and the `zrb board` commands.
 
-    export ZRB_INIT_MODULES="${ZRB_INIT_MODULES:+$ZRB_INIT_MODULES,}board.zrb_init"
+    export ZRB_INIT_MODULES="${ZRB_INIT_MODULES:+$ZRB_INIT_MODULES,}board"
 
 A white-labeled zrb reads `<its prefix>_INIT_MODULES` (`_ZRB_ENV_PREFIX` names the prefix);
 `zrb-board init-path` prints that line with the prefix in force.

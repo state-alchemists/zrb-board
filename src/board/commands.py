@@ -135,5 +135,5 @@ def refuse_init_path() -> NoReturn:
     variable = f"{config.prefix()}_INIT_MODULES"
     raise CommandError(
         "zrb-board: `init-path` is gone. Load this package as an init module instead:\n"
-        f'  export {variable}="${{{variable}:+${variable},}}board.zrb_init"'
+        f'  export {variable}="${{{variable}:+${variable},}}board"'
     )
