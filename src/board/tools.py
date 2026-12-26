@@ -2,7 +2,7 @@
 geometry validation, visual inspection paths, and nudge retirement.
 
 These speak the board's HTTP API so `board.app` runs without zrb installed.
-Every tool accepts `purpose: str = ""` so zrb's narrator argument is never rejected.
+Every tool accepts `purpose: Purpose = ""` so zrb's narrator argument is never rejected.
 """
 
 from __future__ import annotations
@@ -12,7 +12,9 @@ import os
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any
+from typing import Annotated, Any
+
+from pydantic import Field
 
 from board import config
 
@@ -24,6 +26,17 @@ def _default_url() -> str:
 BOARD_URL = (os.environ.get("BOARD_URL") or _default_url()).rstrip("/")
 REQUEST_TIMEOUT = 15
 BOARD_AUTHOR = os.environ.get("BOARD_AUTHOR") or config.agent_name()
+
+# The `purpose` description every tool shares, worded the way zrb's own tools word it.
+Purpose = Annotated[
+    str,
+    Field(
+        description=(
+            "Always fill: a short phrase saying what this call is FOR (the intent,\n"
+            "not the arguments); it is read aloud to the user."
+        )
+    ),
+]
 
 
 class BoardConflict(RuntimeError):
@@ -117,15 +130,11 @@ def _findings_summary(findings: list[dict[str, Any]] | None) -> str:
     return "\n".join(shown)
 
 
-def BoardState(purpose: str = "") -> str:
+def BoardState(purpose: Purpose = "") -> str:
     """List waiting nudges and every canvas board with its frames.
 
     Call this first whenever the user mentions the board: the names it prints are what the
     other tools take. Before drawing or restructuring, activate the `board-authoring` skill.
-
-    Args:
-      purpose: Always fill: a short phrase saying what this call is FOR (the intent,
-        not the arguments); it is read aloud to the user.
     """
     inbox = [line for line in _request("GET", "/api/inbox")[1].splitlines() if line.strip()]
     boards = _json("GET", "/api/boards")["boards"]
@@ -144,44 +153,48 @@ def BoardState(purpose: str = "") -> str:
     return "\n".join(lines)
 
 
-def BoardMap(name: str, since_rev: str = "", purpose: str = "") -> str:
+def BoardMap(
+    name: Annotated[str, Field(description="Board name as BoardState prints it.")],
+    since_rev: Annotated[
+        str, Field(description="Optional earlier revision; shows only what changed since.")
+    ] = "",
+    purpose: Purpose = "",
+) -> str:
     """Read a compact map of a board: frames, element summaries (id, type, label, bounds),
     connections, sketches, snapshot paths, recent changes.
-
-    Args:
-      name: Board name as BoardState prints it.
-      since_rev: Optional earlier revision; shows only what changed since.
-      purpose: Always fill: a short phrase saying what this call is FOR (the intent,
-        not the arguments); it is read aloud to the user.
     """
     query = f"?since_rev={urllib.parse.quote(since_rev)}" if since_rev else ""
     return _request("GET", _board_path(name, f"/map.md{query}"))[1]
 
 
-def BoardZoom(name: str, target: str, purpose: str = "") -> str:
+def BoardZoom(
+    name: Annotated[str, Field(description="Board name.")],
+    target: Annotated[
+        str, Field(description="Frame id, element id(s) (`auth,redis`), or a box `x,y,w,h`.")
+    ],
+    purpose: Purpose = "",
+) -> str:
     """Show full detail for a frame, element id(s), or region: untruncated text, exact
     geometry, neighbors, arrows, and image/snapshot file paths.
-
-    Args:
-      name: Board name.
-      target: Frame id, element id(s) (`auth,redis`), or a box `x,y,w,h`.
-      purpose: Always fill: a short phrase saying what this call is FOR (the intent,
-        not the arguments); it is read aloud to the user.
     """
     query = f"?target={urllib.parse.quote(target)}"
     return _request("GET", _board_path(name, f"/zoom.md{query}"))[1]
 
 
-def BoardCreate(name: str, title: str = "", purpose: str = "") -> str:
-    """Create an empty canvas board. Fails with 409 if the name exists.
-
-    Args:
-      name: URL-safe name (e.g. `auth-architecture`): letters, digits, `.`, `-`, `_`,
-        starting with a letter or digit.
-      title: Optional human-friendly board title.
-      purpose: Always fill: a short phrase saying what this call is FOR (the intent,
-        not the arguments); it is read aloud to the user.
-    """
+def BoardCreate(
+    name: Annotated[
+        str,
+        Field(
+            description=(
+                "URL-safe name (e.g. `auth-architecture`): letters, digits, `.`, `-`, `_`,\n"
+                "starting with a letter or digit."
+            )
+        ),
+    ],
+    title: Annotated[str, Field(description="Optional human-friendly board title.")] = "",
+    purpose: Purpose = "",
+) -> str:
+    """Create an empty canvas board. Fails with 409 if the name exists."""
     created = _json("POST", "/api/boards", {"name": name, "title": title})
     return (
         f"Created board {name!r} ({created['title']}) at rev {created['rev']}. "
@@ -190,10 +203,14 @@ def BoardCreate(name: str, title: str = "", purpose: str = "") -> str:
 
 
 def BoardPatch(
-    name: str,
-    ops: list[dict[str, Any]],
-    rev: str = "",
-    purpose: str = "",
+    name: Annotated[str, Field(description="Board name.")],
+    ops: Annotated[
+        list[dict[str, Any]], Field(description="Non-empty list of patch operation dicts.")
+    ],
+    rev: Annotated[
+        str, Field(description="Optional revision check; empty patches onto the latest state.")
+    ] = "",
+    purpose: Purpose = "",
 ) -> str:
     """Apply incremental semantic edits to a board by id, without rewriting the scene.
 
@@ -204,13 +221,6 @@ def BoardPatch(
 
     Before drawing or restructuring, activate the `board-authoring` skill: it has every
     op's fields, placement and layout rules.
-
-    Args:
-      name: Board name.
-      ops: Non-empty list of patch operation dicts.
-      rev: Optional revision check; empty patches onto the latest state.
-      purpose: Always fill: a short phrase saying what this call is FOR (the intent,
-        not the arguments); it is read aloud to the user.
     """
     if isinstance(ops, str):
         try:
@@ -238,43 +248,49 @@ def BoardPatch(
     return f"Patched {name} -> rev {res['rev']}:\n{applied}\n{_findings_summary(res.get('findings'))}"
 
 
-def BoardValidate(name: str, scope: str = "", purpose: str = "") -> str:
+def BoardValidate(
+    name: Annotated[str, Field(description="Board name.")],
+    scope: Annotated[
+        str,
+        Field(
+            description=(
+                "Optional frame or element id(s), comma-separated; empty checks the "
+                "whole board."
+            )
+        ),
+    ] = "",
+    purpose: Purpose = "",
+) -> str:
     """List a board's geometry problems (FAIL = broken, WARN = reads badly) with element ids.
 
     You cannot see the board; call this for the whole picture before calling it done.
     BoardPatch already reports what it touched. See the `board-authoring` skill.
-
-    Args:
-      name: Board name.
-      scope: Optional frame or element id(s), comma-separated; empty checks the whole board.
-      purpose: Always fill: a short phrase saying what this call is FOR (the intent,
-        not the arguments); it is read aloud to the user.
     """
     query = f"?scope={urllib.parse.quote(scope)}" if scope else ""
     return _request("GET", _board_path(name, f"/validate.md{query}"))[1]
 
 
 def BoardTransfer(
-    source: str,
-    target: str,
-    ids: list[str] | str,
-    mode: str = "copy",
-    place: str = "auto",
-    purpose: str = "",
+    source: Annotated[str, Field(description="Board to take elements from.")],
+    target: Annotated[
+        str, Field(description="Existing board to put them on (see BoardCreate).")
+    ],
+    ids: Annotated[
+        list[str] | str,
+        Field(description="Element or frame ids, as a list or one comma-separated string."),
+    ],
+    mode: Annotated[
+        str, Field(description="`copy` keeps the source; `move` removes the elements from it.")
+    ] = "copy",
+    place: Annotated[
+        str, Field(description="Landing spot: `auto`, `x,y`, `right_of:<id>`, or `below:<id>`.")
+    ] = "auto",
+    purpose: Purpose = "",
 ) -> str:
     """Copy or move elements between boards, keeping layout and links. Never edit scene files.
 
     A frame id takes its children; an arrow travels only when both ends do. Taken ids are
     renamed and the mapping returned. See the `board-authoring` skill.
-
-    Args:
-      source: Board to take elements from.
-      target: Existing board to put them on (see BoardCreate).
-      ids: Element or frame ids, as a list or one comma-separated string.
-      mode: `copy` keeps the source; `move` removes the elements from it.
-      place: Landing spot: `auto`, `x,y`, `right_of:<id>`, or `below:<id>`.
-      purpose: Always fill: a short phrase saying what this call is FOR (the intent,
-        not the arguments); it is read aloud to the user.
     """
     res = _json(
         "POST",
@@ -312,15 +328,15 @@ def BoardTransfer(
     return "\n".join(lines)
 
 
-def BoardSnapshot(name: str, target: str = "", purpose: str = "") -> str:
+def BoardSnapshot(
+    name: Annotated[str, Field(description="Board name.")],
+    target: Annotated[
+        str, Field(description="Optional element or frame id to filter by.")
+    ] = "",
+    purpose: Purpose = "",
+) -> str:
     """List local PNG paths of board snapshots and pasted images, to inspect with an image
     reader when the map mentions images or sketches.
-
-    Args:
-      name: Board name.
-      target: Optional element or frame id to filter by.
-      purpose: Always fill: a short phrase saying what this call is FOR (the intent,
-        not the arguments); it is read aloud to the user.
     """
     query = f"?target={urllib.parse.quote(target)}" if target else ""
     data = _json("GET", _board_path(name, f"/visuals{query}"))
@@ -344,15 +360,16 @@ def BoardSnapshot(name: str, target: str = "", purpose: str = "") -> str:
     return "\n".join(lines)
 
 
-def BoardRetireMarks(upto: str = "", id: str = "", purpose: str = "") -> str:
-    """Retire inbox nudge marks once you have answered them on the board.
-
-    Args:
-      upto: Watermark from BoardState; retires every mark at or before it.
-      id: One mark id from a nudge prompt (preferred for a single mark).
-      purpose: Always fill: a short phrase saying what this call is FOR (the intent,
-        not the arguments); it is read aloud to the user.
-    """
+def BoardRetireMarks(
+    upto: Annotated[
+        str, Field(description="Watermark from BoardState; retires every mark at or before it.")
+    ] = "",
+    id: Annotated[
+        str, Field(description="One mark id from a nudge prompt (preferred for a single mark).")
+    ] = "",
+    purpose: Purpose = "",
+) -> str:
+    """Retire inbox nudge marks once you have answered them on the board."""
     retired = _json("POST", "/api/inbox/retire", {"upto": upto, "id": id})["retired"]
     if not retired:
         if id:
