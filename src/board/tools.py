@@ -124,7 +124,8 @@ def BoardState(purpose: str = "") -> str:
     other tools take. Before drawing or restructuring, activate the `board-authoring` skill.
 
     Args:
-      purpose: What this call is for, in a short phrase (read aloud).
+      purpose: Always fill: a short phrase saying what this call is FOR (the intent,
+        not the arguments); it is read aloud to the user.
     """
     inbox = [line for line in _request("GET", "/api/inbox")[1].splitlines() if line.strip()]
     boards = _json("GET", "/api/boards")["boards"]
@@ -150,20 +151,22 @@ def BoardMap(name: str, since_rev: str = "", purpose: str = "") -> str:
     Args:
       name: Board name as BoardState prints it.
       since_rev: Optional earlier revision; shows only what changed since.
-      purpose: What this call is for, in a short phrase (read aloud).
+      purpose: Always fill: a short phrase saying what this call is FOR (the intent,
+        not the arguments); it is read aloud to the user.
     """
     query = f"?since_rev={urllib.parse.quote(since_rev)}" if since_rev else ""
     return _request("GET", _board_path(name, f"/map.md{query}"))[1]
 
 
 def BoardZoom(name: str, target: str, purpose: str = "") -> str:
-    """Full detail for a frame, element id(s), or region: untruncated text, exact geometry,
-    neighbors, arrows, and image/snapshot file paths.
+    """Show full detail for a frame, element id(s), or region: untruncated text, exact
+    geometry, neighbors, arrows, and image/snapshot file paths.
 
     Args:
       name: Board name.
       target: Frame id, element id(s) (`auth,redis`), or a box `x,y,w,h`.
-      purpose: What this call is for, in a short phrase (read aloud).
+      purpose: Always fill: a short phrase saying what this call is FOR (the intent,
+        not the arguments); it is read aloud to the user.
     """
     query = f"?target={urllib.parse.quote(target)}"
     return _request("GET", _board_path(name, f"/zoom.md{query}"))[1]
@@ -176,7 +179,8 @@ def BoardCreate(name: str, title: str = "", purpose: str = "") -> str:
       name: URL-safe name (e.g. `auth-architecture`): letters, digits, `.`, `-`, `_`,
         starting with a letter or digit.
       title: Optional human-friendly board title.
-      purpose: What this call is for, in a short phrase (read aloud).
+      purpose: Always fill: a short phrase saying what this call is FOR (the intent,
+        not the arguments); it is read aloud to the user.
     """
     created = _json("POST", "/api/boards", {"name": name, "title": title})
     return (
@@ -205,7 +209,8 @@ def BoardPatch(
       name: Board name.
       ops: Non-empty list of patch operation dicts.
       rev: Optional revision check; empty patches onto the latest state.
-      purpose: What this call is for, in a short phrase (read aloud).
+      purpose: Always fill: a short phrase saying what this call is FOR (the intent,
+        not the arguments); it is read aloud to the user.
     """
     if isinstance(ops, str):
         try:
@@ -242,7 +247,8 @@ def BoardValidate(name: str, scope: str = "", purpose: str = "") -> str:
     Args:
       name: Board name.
       scope: Optional frame or element id(s), comma-separated; empty checks the whole board.
-      purpose: What this call is for, in a short phrase (read aloud).
+      purpose: Always fill: a short phrase saying what this call is FOR (the intent,
+        not the arguments); it is read aloud to the user.
     """
     query = f"?scope={urllib.parse.quote(scope)}" if scope else ""
     return _request("GET", _board_path(name, f"/validate.md{query}"))[1]
@@ -267,7 +273,8 @@ def BoardTransfer(
       ids: Element or frame ids, as a list or one comma-separated string.
       mode: `copy` keeps the source; `move` removes the elements from it.
       place: Landing spot: `auto`, `x,y`, `right_of:<id>`, or `below:<id>`.
-      purpose: What this call is for, in a short phrase (read aloud).
+      purpose: Always fill: a short phrase saying what this call is FOR (the intent,
+        not the arguments); it is read aloud to the user.
     """
     res = _json(
         "POST",
@@ -312,7 +319,8 @@ def BoardSnapshot(name: str, target: str = "", purpose: str = "") -> str:
     Args:
       name: Board name.
       target: Optional element or frame id to filter by.
-      purpose: What this call is for, in a short phrase (read aloud).
+      purpose: Always fill: a short phrase saying what this call is FOR (the intent,
+        not the arguments); it is read aloud to the user.
     """
     query = f"?target={urllib.parse.quote(target)}" if target else ""
     data = _json("GET", _board_path(name, f"/visuals{query}"))
@@ -342,7 +350,8 @@ def BoardRetireMarks(upto: str = "", id: str = "", purpose: str = "") -> str:
     Args:
       upto: Watermark from BoardState; retires every mark at or before it.
       id: One mark id from a nudge prompt (preferred for a single mark).
-      purpose: What this call is for, in a short phrase (read aloud).
+      purpose: Always fill: a short phrase saying what this call is FOR (the intent,
+        not the arguments); it is read aloud to the user.
     """
     retired = _json("POST", "/api/inbox/retire", {"upto": upto, "id": id})["retired"]
     if not retired:
