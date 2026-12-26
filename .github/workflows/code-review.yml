@@ -46,7 +46,7 @@ jobs:
       # install finds nothing to read. Transitive dependencies are still whatever PyPI
       # resolves; hashes would close that too, at the cost of editing them by hand.
       - name: Install the reviewer
-        run: pip install "zrb==3.37.0" "requests==2.34.2"
+        run: pip install "zrb==4.21.0" "requests==2.34.2"
 
       # The command is fixed here rather than an `eval` of a workflow input, so no
       # event data can reach a shell that holds the key.

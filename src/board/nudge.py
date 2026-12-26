@@ -1,6 +1,6 @@
 """A canvas nudge becomes an agent turn, and the answer lands right on the board.
 
-`board/zrb_init.py` registers `board_nudge` on zrb's chat task so a selection, sketch,
+`board/zrb_side.py` registers `board_nudge` on zrb's chat task so a selection, sketch,
 or sticky note nudged in the browser wakes the agent without typing in chat.
 
 Six invariants this module preserves:

@@ -46,7 +46,7 @@ def test_the_body_names_the_process_and_the_tools_it_relies_on():
 
 
 def test_the_package_registers_the_skill_from_its_own_init():
-    source = (Path(board.__file__).with_name("zrb_init.py")).read_text(encoding="utf-8")
+    source = (Path(board.__file__).with_name("zrb_side.py")).read_text(encoding="utf-8")
     assert "skill_registry.add_skill" in source
     assert '"board-authoring"' in source
 
@@ -55,7 +55,7 @@ def test_zrb_lists_the_skill_when_it_is_installed():
     pytest.importorskip("zrb")
     from zrb.llm.capabilities.skill.manager import skill_manager
 
-    import board.zrb_init  # noqa: F401  -- registers the tools, the trigger and the skill
+    import board.zrb_side  # noqa: F401  -- registers the tools, the trigger and the skill
 
     skill = skill_manager.get_skill("board-authoring")
     assert skill is not None

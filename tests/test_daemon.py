@@ -13,7 +13,8 @@ import time
 
 import pytest
 
-from board import app as app_module
+from board import __main__ as cli_module
+from board import commands as commands_module
 from board import daemon
 
 
@@ -325,16 +326,16 @@ def test_should_refuse_a_second_start_while_one_is_starting(
     # Two `-d` at the same moment both hear "not answering" and both start a server; the
     # lock is what turns that pair of reads into one answer.
     started = []
-    monkeypatch.setattr(app_module.daemon, "detach", lambda *a: started.append(a) or 1)
-    monkeypatch.setattr(app_module.daemon, "answering", lambda url, timeout=1.0: False)
-    monkeypatch.setattr(app_module.daemon, "read_pid", lambda path: None)
-    monkeypatch.setattr(app_module.config, "home", lambda: tmp_path)
-    monkeypatch.setattr(app_module.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(commands_module.daemon, "detach", lambda *a: started.append(a) or 1)
+    monkeypatch.setattr(commands_module.daemon, "answering", lambda url, timeout=1.0: False)
+    monkeypatch.setattr(commands_module.daemon, "read_pid", lambda path: None)
+    monkeypatch.setattr(commands_module.config, "home", lambda: tmp_path)
+    monkeypatch.setattr(commands_module.time, "sleep", lambda seconds: None)
     monkeypatch.setattr(sys, "argv", ["zrb-board", "-d"])
 
-    with app_module.daemon.only_one(app_module.daemon.lock_path(tmp_path)) as held:
+    with commands_module.daemon.only_one(commands_module.daemon.lock_path(tmp_path)) as held:
         assert held
-        app_module.main()
+        cli_module.main()
 
     assert started == []
     assert "Another" in capsys.readouterr().out
@@ -346,16 +347,16 @@ def test_should_not_start_a_second_child_while_a_recorded_pid_still_lives(
     # A board that is slow to bind is not a board that is absent: starting a second child
     # would have the two fight for the port, and the pid file could name the loser.
     started = []
-    monkeypatch.setattr(app_module.daemon, "detach", lambda *a: started.append(a) or 1)
-    monkeypatch.setattr(app_module.daemon, "answering", lambda url, timeout=1.0: False)
-    monkeypatch.setattr(app_module.daemon, "read_pid", lambda path: 4242)
-    monkeypatch.setattr(app_module.daemon, "read_identity", lambda path: "began-at-noon")
-    monkeypatch.setattr(app_module.daemon, "started_at", lambda pid: "began-at-noon")
-    monkeypatch.setattr(app_module.daemon, "running", lambda pid: True)
-    monkeypatch.setattr(app_module.config, "home", lambda: tmp_path)
+    monkeypatch.setattr(commands_module.daemon, "detach", lambda *a: started.append(a) or 1)
+    monkeypatch.setattr(commands_module.daemon, "answering", lambda url, timeout=1.0: False)
+    monkeypatch.setattr(commands_module.daemon, "read_pid", lambda path: 4242)
+    monkeypatch.setattr(commands_module.daemon, "read_identity", lambda path: "began-at-noon")
+    monkeypatch.setattr(commands_module.daemon, "started_at", lambda pid: "began-at-noon")
+    monkeypatch.setattr(commands_module.daemon, "running", lambda pid: True)
+    monkeypatch.setattr(commands_module.config, "home", lambda: tmp_path)
     monkeypatch.setattr(sys, "argv", ["zrb-board", "-d"])
 
-    app_module.main()
+    cli_module.main()
 
     assert started == []
     assert "still running" in capsys.readouterr().out
@@ -390,27 +391,27 @@ def test_should_start_a_detached_copy_and_write_its_pid(tmp_path, monkeypatch, c
         asked.append(url)
         return len(asked) > 1  # not up before the start, up after it
 
-    monkeypatch.setattr(app_module.daemon, "detach", fake_detach)
-    monkeypatch.setattr(app_module.daemon, "answering", answering)
-    monkeypatch.setattr(app_module.daemon, "running", lambda pid: True)
-    monkeypatch.setattr(app_module.config, "home", lambda: tmp_path)
+    monkeypatch.setattr(commands_module.daemon, "detach", fake_detach)
+    monkeypatch.setattr(commands_module.daemon, "answering", answering)
+    monkeypatch.setattr(commands_module.daemon, "running", lambda pid: True)
+    monkeypatch.setattr(commands_module.config, "home", lambda: tmp_path)
     monkeypatch.setattr(sys, "argv", ["zrb-board", "-d"])
 
-    app_module.main()
+    cli_module.main()
 
-    assert started and started[0][0][-2:] == ["-m", "board.app"]
+    assert started and started[0][0][-2:] == ["-m", "board"]
     assert daemon.read_pid(tmp_path / "board.pid") == 4242
     assert "Serving in the background as pid 4242" in capsys.readouterr().out
 
 
 def test_should_not_start_a_second_board_when_one_answers(tmp_path, monkeypatch, capsys):
     started = []
-    monkeypatch.setattr(app_module.daemon, "detach", lambda *a: started.append(a) or 1)
-    monkeypatch.setattr(app_module.daemon, "answering", lambda url, timeout=1.0: True)
-    monkeypatch.setattr(app_module.config, "home", lambda: tmp_path)
+    monkeypatch.setattr(commands_module.daemon, "detach", lambda *a: started.append(a) or 1)
+    monkeypatch.setattr(commands_module.daemon, "answering", lambda url, timeout=1.0: True)
+    monkeypatch.setattr(commands_module.config, "home", lambda: tmp_path)
     monkeypatch.setattr(sys, "argv", ["zrb-board", "-d"])
 
-    app_module.main()
+    cli_module.main()
 
     assert started == []
     assert "Already serving" in capsys.readouterr().out

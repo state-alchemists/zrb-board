@@ -94,6 +94,29 @@ zrb-board status    # running status and health check
 zrb-board stop      # stops that pid cleanly
 ```
 
+## Run it through zrb
+
+`board` (see [The agent's tools](#the-agents-tools)) also registers these commands
+as zrb tasks, so one `zrb` reaches the board without the console script on `PATH`:
+
+```bash
+zrb board serve         # zrb-board
+zrb board background    # zrb-board -d
+zrb board stop          # zrb-board stop
+zrb board status        # zrb-board status
+zrb board mcp           # zrb-board mcp
+zrb board version       # zrb-board --version
+zrb board help          # zrb-board --help
+```
+
+Each task hands back the line its command prints, so the two spellings say the same thing:
+both call the commands in `src/board/commands.py`, and the console script reaches them through
+`src/board/__main__.py`. `board.tasks` imports those commands when one runs, never when the
+plugin loads, so `zrb --help` never loads FastAPI or uvicorn. `zrb-board` itself is unchanged,
+and still works without zrb installed. The zrb side needs zrb 4.21.0 or newer, the first
+release with `zrb.plugin`; the `zrb` extra declares that floor
+(`pip install zrb-board[zrb]`).
+
 ## Working on the canvas
 
 - **Infinite canvas:** pan, zoom in/out, group areas into **Frames** (`F`), draw rectangles,
@@ -125,15 +148,15 @@ Install it into the environment zrb runs from, then name the module there:
 pipx inject --include-apps zrb zrb-board   # if zrb came from pipx
 # pip install zrb-board                    # if zrb came from pip, in that same venv
 
-export ZRB_INIT_MODULES="${ZRB_INIT_MODULES:+$ZRB_INIT_MODULES,}board.zrb_init"
+export ZRB_INIT_MODULES="${ZRB_INIT_MODULES:+$ZRB_INIT_MODULES,}board"
 ```
 
 `--include-apps` is what links the `zrb-board` command beside `zrb` — the canvas server, and
 `zrb-board mcp`; plain `pipx inject` installs the package and links no command. A
 white-labeled zrb reads `<its prefix>_INIT_MODULES` (`_ZRB_ENV_PREFIX` names it), so replace
 `ZRB` above when it is set. A `pipx install zrb-board` on its own is not enough for the zrb
-side either: zrb imports `board.zrb_init`, and its environment cannot see a package installed
-into another. If a profile line still exports `ZRB_INIT_SCRIPTS=...board/zrb_init.py`, remove
+side either: zrb imports `board`, and its environment cannot see a package installed
+into another. If a profile line still exports `ZRB_INIT_SCRIPTS=...board/zrb_side.py`, remove
 it first: with both, the module loads twice and the nine tools register twice.
 
 `zrb-board init-path` is gone: the profile names the module, and nothing loads the file by
@@ -199,7 +222,7 @@ The server needs the `mcp` package: `pip install "zrb-board[mcp]"`. Without it, 
 says so on stderr and exits 2.
 
 A zrb user must not add this to `mcp-config.json`: zrb already has `BoardState` and the other
-eight through `board.zrb_init`, so they would appear twice — once native, once over MCP — and
+eight through `board`, so they would appear twice — once native, once over MCP — and
 the agent would pick between two identical tool names.
 
 ## API
