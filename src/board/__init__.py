@@ -8,8 +8,10 @@ its own.
 
 try:
     import zrb.plugin  # noqa: F401
-except ModuleNotFoundError:
+except ModuleNotFoundError as missing:
     # No zrb, or a zrb older than the facade: the board server still runs.
-    pass
+    # A failure inside zrb.plugin is not that case, and must not be swallowed.
+    if missing.name not in ("zrb", "zrb.plugin"):
+        raise
 else:
     from board import zrb_side  # noqa: F401
